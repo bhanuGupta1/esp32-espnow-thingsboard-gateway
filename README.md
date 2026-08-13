@@ -493,3 +493,86 @@ reaches the cloud — no error, no warning, just an empty dashboard.
 | `node1_age_ms` | number | ms since the last valid packet from Board 1 |
 | `node1_online` | boolean | false once `node1_age_ms` exceeds 20000 |
 | `duplicate_count` | number | packets rejected as duplicates since boot |
+| `espnow_received_count` | number | packets that passed validation since boot |
+
+Sparse-key behaviour, by design: a value key is **omitted** until there is a real number for
+it. Before the first successful local read there is no `gateway_temperature`; before the
+first packet from Board 1 there is no `node1_temperature`, `node1_humidity`,
+`node1_sequence`, or `node1_age_ms`. The `gateway_sensor_ok` and `node1_online` flags always
+ship, so the dashboard can always explain the gap.
+
+This exists because `snprintf` renders `NaN` as `nan`, which is not valid JSON, and
+ThingsBoard discards the **entire message** rather than the one bad field. Omitting a key is
+strictly better than poisoning the payload. Once a valid reading has been seen, the last
+known good value keeps being published and the `_ok` / `_online` flag carries the truth about
+freshness — so widgets do not blank out when a sensor hiccups.
+
+### Suggested widgets
+
+| Widget | Keys |
+|---|---|
+| Time series line chart | `gateway_temperature`, `node1_temperature` |
+| Time series line chart | `gateway_humidity`, `node1_humidity` |
+| Digital gauge ×2 | `gateway_temperature`, `node1_temperature` |
+| LED indicator | `node1_online` |
+| LED indicator | `gateway_sensor_ok` |
+| Card / label | `espnow_received_count`, `duplicate_count`, `node1_sequence` |
+
+Two temperatures on one chart is the strongest single visual: it shows two physically
+separate sensors, one of which has no network connection of its own, arriving as one stream.
+
+---
+
+## 11. Troubleshooting
+
+### No COM port appears when a board is plugged in
+
+The most common first-time failure, and not a code problem. Open Device Manager and look for
+an unknown device or a yellow warning triangle under **Ports (COM & LPT)** or **Other
+devices**. Generic DevKits use either a **CH340** or a **CP2102** USB-serial chip, and
+Windows does not always have the driver.
+
+Also confirm the USB cable is a **data** cable. Charge-only cables are common and produce
+exactly this symptom.
+
+Check with `.\build.ps1 -Ports`.
+
+### Upload stalls on `Connecting........_____`
+
+Hold the **BOOT** button while the upload is retrying, release once it starts writing. Some
+DevKits have an unreliable auto-reset circuit.
+
+If it connects but fails partway through, drop the baud rate:
+
+```powershell
+.\build.ps1 -Sketch 01 -Upload -Port COM3 -UploadSpeed 115200
+```
+
+### Upload fails with the port busy
+
+A Serial Monitor still has the port open. Close it. Only one program can hold a COM port.
+
+### DHT11 always reads NaN
+
+- One or two NaN reads at startup are normal. **Persistent** NaN is a wiring fault.
+- Check the yellow wire is on the right pin: GPIO4 on Board 1, GPIO5 on Board 2.
+- Check green on `3V3` and orange on `GND`, and that the module is on 3.3 V not VIN.
+- Confirm the board straddles the breadboard centre gap so the two pin rows are not shorted.
+- Press the module's pins fully into the breadboard. A loose data line reads as NaN.
+- Try the other DHT11 module to rule out a dead sensor.
+
+### Board 2 will not connect to Wi-Fi
+
+- **The network must be 2.4 GHz.** An ESP32 has no 5 GHz radio. Run sketch 03 — if the SSID
+  is not in the scan list, the ESP32 cannot see it.
+- Check SSID spelling and password in `secrets.h`, including case.
+- Sketch 05 prints `status=` on failure. `6` is disconnected, `4` is connect-failed
+  (usually a wrong password), `1` is no-SSID-available (usually 5 GHz or out of range).
+
+### WPA2-Enterprise / eduroam
+
+University networks such as eduroam do not use a shared password. Each user authenticates
+with their own account against a RADIUS server using 802.1X. Set `WIFI_USE_ENTERPRISE` to `1`
+in `secrets.h` and fill in the three EAP values; sketch 05 then calls the PEAP form of
+`WiFi.begin()` instead of the pre-shared-key form.
+
