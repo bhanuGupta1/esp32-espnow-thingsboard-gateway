@@ -215,3 +215,75 @@ Two things measured rather than assumed:
 Also worth noting: eduroam authentication succeeded with the realm `@op.ac.nz` and failed
 with `@student.op.ac.nz`. eduroam routes authentication by the domain after the `@`, so the
 email domain and the RADIUS realm are not necessarily the same string.
+
+---
+
+## 11. Conclusion
+
+- What was demonstrated, restated against the scope set in section 1.
+- What you would do differently or next: more nodes to exercise multi-hop, encrypted
+  ESP-NOW, TLS MQTT on 8883, credentials in NVS rather than compiled in.
+
+---
+
+## Appendices
+
+- **A** — Wiring tables (from `README.md` §2)
+- **B** — Full serial logs (`evidence/*.txt`)
+- **C** — Source code, or a link to it
+- **D** — ThingsBoard setup steps and dashboard telemetry keys (from `README.md` §10)
+
+---
+
+## Work split — 50/50
+
+Two halves, each a coherent theme rather than scattered sections, so neither person has to
+understand the other's material in depth to write their own.
+
+**Member A — hardware, validation, framing**
+
+| Section | Notes |
+|---|---|
+| §1 Introduction | Short. Sets the scope claim the whole report is judged against. |
+| §2 Hardware | Wiring tables + the three photos. |
+| §3 DHT11 substitution | Includes the "did it weaken the demonstration" argument. |
+| §8 Testing and results | **The big one.** 11-row criteria table, log quotes, 4 screenshots. |
+| §11 Conclusion | Short. Restate against §1. |
+| Appendices A, B | Wiring tables, serial logs. |
+
+**Member B — design, implementation, analysis**
+
+| Section | Notes |
+|---|---|
+| §4 Architecture | Diagram + the single-radio channel constraint. |
+| §5 Packet design | 26-byte struct, field justification, why no checksum. |
+| §6 Deduplication | Strict last-sequence-wins, and why `boot_id` is load-bearing. |
+| §7 Implementation notes | Callback discipline, `setSleep(false)`, `setBufferSize(512)`. |
+| §9 Limitations | Six pre-listed. Carries real marks. |
+| §10 Findings | Port 1883 on eduroam, 97 KB enterprise-auth cost, realm routing. |
+| Appendices C, D | Source code, ThingsBoard setup. |
+
+Roughly even: Member A has one large section (§8) against four short ones; Member B has six
+medium sections.
+
+**Shared — agree together, do not split**
+
+- The scope claim in §1 must match §9 and §11. If one person writes "mesh network" and the
+  other writes "two-node prototype", that inconsistency is visible and costs marks.
+- Formatting, figure numbering, reference style.
+- Final read-through: each member proofreads the other's half.
+- The contribution statement, if your course requires one.
+
+**Hand-off point:** §8 (Member A) depends on §5 and §6 (Member B) being drafted first —
+the results table refers to the packet fields and dedup key by name. Member B should draft
+those two sections early so Member A can quote them accurately.
+
+---
+
+## Before submitting
+
+- [ ] Every screenshot legible at print size
+- [ ] No real credentials anywhere in the report body — `secrets.h` is gitignored; keep the
+      password out of appendices and screenshots too
+- [ ] Topology described as a two-node prototype, not a working mesh
+- [ ] Pressure never claimed
