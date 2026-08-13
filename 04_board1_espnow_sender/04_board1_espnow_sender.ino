@@ -226,3 +226,79 @@ void setup() {
   // A fresh random identifier each boot. The gateway uses it to tell "Board 1
   // restarted and its sequence numbers went back to zero" apart from "Board 1
   // is replaying old packets".
+  bootId = esp_random();
+  Serial.printf("[NODE] boot_id = %lu\n", (unsigned long)bootId);
+  Serial.printf("[NODE] packet size = %u bytes (ESP-NOW limit is 250)\n",
+                (unsigned)sizeof(mesh_packet_t));
+
+  if (gatewayMacIsStillPlaceholder()) {
+    Serial.println("[NODE] --------------------------------------------------------");
+    Serial.println("[NODE] WARNING GATEWAY_MAC is still the AA:AA:AA:AA:AA:AA");
+    Serial.println("[NODE] placeholder. Run sketch 03 on Board 2, copy the MAC line");
+    Serial.println("[NODE] it prints into this sketch, and re-upload. Every send");
+    Serial.println("[NODE] will fail until you do.");
+    Serial.println("[NODE] --------------------------------------------------------");
+  }
+
+  dht.begin();
+  setupRadio();
+  setupEspNow();
+
+  Serial.printf("[NODE] sending every %lu ms\n", (unsigned long)SEND_INTERVAL_MS);
+#if SEND_DUPLICATE_FOR_DEMO
+  Serial.println("[NODE] SEND_DUPLICATE_FOR_DEMO is on: every packet is sent twice");
+  Serial.println("[NODE] with the same sequence number, so the gateway should count");
+  Serial.println("[NODE] one duplicate per reading.");
+#endif
+}
+
+void loop() {
+  if (millis() - lastSendMs < SEND_INTERVAL_MS) {
+    return;
+  }
+  lastSendMs = millis();
+
+  float humidity    = dht.readHumidity();
+  float temperature = dht.readTemperature();  // degrees Celsius
+
+  if (isnan(humidity) || isnan(temperature)) {
+    // Skip the transmission entirely and do not consume a sequence number.
+    // Sending NaN would only give the gateway something to reject, and burning
+    // a sequence number would make the gap look like a lost packet.
+    sensorFail++;
+    Serial.printf("[NODE] sensor read FAILED (NaN), skipping send. sensor_fails=%lu\n",
+                  (unsigned long)sensorFail);
+    return;
+  }
+
+  mesh_packet_t pkt = {};
+  pkt.version       = PROTO_VERSION;
+  pkt.msg_type      = MSG_SENSOR_DATA;
+  pkt.src_id        = NODE_ID;
+  pkt.dst_id        = ROOT_ID;
+  pkt.boot_id       = bootId;
+  pkt.seq           = ++sequence;
+  pkt.ttl           = DEFAULT_TTL;
+  pkt.hop_count     = 0;
+  pkt.temperature_c = temperature;
+  pkt.humidity_pct  = humidity;
+  pkt.uptime_ms     = millis();
+
+  Serial.printf("[NODE] tx seq=%lu temperature=%.1f C humidity=%.1f %% uptime=%lu ms\n",
+                (unsigned long)pkt.seq, temperature, humidity,
+                (unsigned long)pkt.uptime_ms);
+
+  esp_err_t err = esp_now_send(GATEWAY_MAC, (const uint8_t *)&pkt, sizeof(pkt));
+  if (err != ESP_OK) {
+    Serial.printf("[NODE] esp_now_send queue error: %s\n", esp_err_to_name(err));
+  }
+
+#if SEND_DUPLICATE_FOR_DEMO
+  // Same sequence number on purpose. The gateway must accept the first copy and
+  // count the second as a duplicate.
+  delay(50);
+  Serial.printf("[NODE] tx seq=%lu again (deliberate duplicate for the demo)\n",
+                (unsigned long)pkt.seq);
+  esp_now_send(GATEWAY_MAC, (const uint8_t *)&pkt, sizeof(pkt));
+#endif
+}
