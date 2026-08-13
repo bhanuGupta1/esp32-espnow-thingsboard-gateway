@@ -263,3 +263,91 @@ static void onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *data, i
     return;
   }
 
+  if (info != nullptr && info->src_addr != nullptr) {
+    memcpy(item.src_mac, info->src_addr, 6);
+  } else {
+    memset(item.src_mac, 0, 6);
+  }
+
+  if (xQueueSend(rxQueue, &item, 0) != pdTRUE) {
+    rxQueueFullCount++;
+  }
+}
+
+// Drain everything the callback handed over. Deduplication, bookkeeping and
+// printing all happen here, on the Arduino task, where blocking is harmless.
+static void processReceivedPackets() {
+  rx_item_t item;
+
+  while (xQueueReceive(rxQueue, &item, 0) == pdTRUE) {
+    espnowReceivedCount++;
+
+    char macStr[18];
+    macToString(item.src_mac, macStr, sizeof(macStr));
+
+    if (isDuplicate(item.pkt)) {
+      duplicateCount++;
+      Serial.printf("[GATEWAY] DUPLICATE rejected  node=%u boot_id=%lu seq=%lu  duplicates=%lu\n",
+                    item.pkt.src_id,
+                    (unsigned long)item.pkt.boot_id,
+                    (unsigned long)item.pkt.seq,
+                    (unsigned long)duplicateCount);
+      continue;
+    }
+
+    node1HaveEver = true;
+    node1T        = item.pkt.temperature_c;
+    node1H        = item.pkt.humidity_pct;
+    node1Seq      = item.pkt.seq;
+    node1LastRxMs = millis();
+
+    Serial.printf("[GATEWAY] ESP-NOW rx from %s  node=%u seq=%lu boot_id=%lu "
+                  "temperature=%.1f C humidity=%.1f %% node_uptime=%lu ms ttl=%u hops=%u\n",
+                  macStr,
+                  item.pkt.src_id,
+                  (unsigned long)item.pkt.seq,
+                  (unsigned long)item.pkt.boot_id,
+                  item.pkt.temperature_c,
+                  item.pkt.humidity_pct,
+                  (unsigned long)item.pkt.uptime_ms,
+                  item.pkt.ttl,
+                  item.pkt.hop_count);
+  }
+}
+
+static void setupEspNow() {
+  rxQueue = xQueueCreate(8, sizeof(rx_item_t));
+  if (rxQueue == nullptr) {
+    Serial.println("[GATEWAY] xQueueCreate failed - halting");
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  esp_err_t err = esp_now_init();
+  if (err != ESP_OK) {
+    Serial.printf("[GATEWAY] esp_now_init failed: %s - halting\n", esp_err_to_name(err));
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  err = esp_now_register_recv_cb(onEspNowRecv);
+  if (err != ESP_OK) {
+    Serial.printf("[GATEWAY] esp_now_register_recv_cb failed: %s\n", esp_err_to_name(err));
+  }
+
+  // No peer registration here on purpose. The gateway only ever receives, and
+  // unencrypted ESP-NOW accepts frames from senders that are not registered as
+  // peers. Board 1 is the side that needs a peer entry, because it transmits.
+  Serial.printf("[GATEWAY] ESP-NOW listening on channel %u, expecting %u byte packets\n",
+                espnowChannel, (unsigned)sizeof(mesh_packet_t));
+}
+
+// ===========================================================================
+// Wi-Fi
+// ===========================================================================
+
+static uint8_t currentChannel() {
+  uint8_t channel = 0;
+  wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
