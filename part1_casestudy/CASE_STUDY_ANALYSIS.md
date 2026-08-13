@@ -512,3 +512,89 @@ one connected gateway — which is precisely the pattern this project implements
 
 ---
 
+## 7. References
+
+> **Verify every entry before submitting.** These are drawn from standard literature in the
+> field and the details are believed correct, but you must locate and read each source. Your
+> institution's library and Google Scholar will resolve the DOIs. Citing a source you have not
+> checked is academic misconduct regardless of who drafted the list. Replace any you cannot
+> verify. Confirm APA 7 formatting against your course guide.
+
+Al-Fuqaha, A., Guizani, M., Mohammadi, M., Aledhari, M., & Ayyash, M. (2015). Internet of
+Things: A survey on enabling technologies, protocols, and applications. *IEEE Communications
+Surveys & Tutorials, 17*(4), 2347–2376.
+
+Aosong Electronics. (2019). *DHT11 humidity and temperature sensor datasheet*. Aosong
+Electronics Co., Ltd.
+
+Atzori, L., Iera, A., & Morabito, G. (2010). The Internet of Things: A survey. *Computer
+Networks, 54*(15), 2787–2805.
+
+Banks, A., Briggs, E., Borgendale, K., & Gupta, R. (Eds.). (2019). *MQTT version 5.0: OASIS
+standard*. OASIS Open.
+
+Bonomi, F., Milito, R., Zhu, J., & Addepalli, S. (2012). Fog computing and its role in the
+Internet of Things. In *Proceedings of the First Edition of the MCC Workshop on Mobile Cloud
+Computing* (pp. 13–16). ACM.
+
+Elz, R., & Bush, R. (1996). *Serial number arithmetic* (RFC 1982). Internet Engineering Task
+Force.
+
+Espressif Systems. (2024). *ESP-NOW user guide*. Espressif Systems.
+
+European Parliament & Council of the European Union. (2016). *Regulation (EU) 2016/679
+(General Data Protection Regulation)*. Official Journal of the European Union.
+
+IEEE. (2021). *IEEE Standard for Information Technology — Telecommunications and Information
+Exchange between Systems — Local and Metropolitan Area Networks — Specific Requirements — Part
+11: Wireless LAN Medium Access Control (MAC) and Physical Layer (PHY) Specifications* (IEEE
+Std 802.11-2020).
+
+Jensen, S. K., Pedersen, T. B., & Thomsen, C. (2017). Time series management systems: A
+survey. *IEEE Transactions on Knowledge and Data Engineering, 29*(11), 2581–2600.
+
+Mell, P., & Grance, T. (2011). *The NIST definition of cloud computing* (NIST Special
+Publication 800-145). National Institute of Standards and Technology.
+
+Naik, N. (2017). Choice of effective messaging protocols for IoT systems: MQTT, CoAP, AMQP and
+HTTP. In *2017 IEEE International Systems Engineering Symposium (ISSE)* (pp. 1–7). IEEE.
+
+OWASP Foundation. (2018). *OWASP Internet of Things Top 10*. Open Web Application Security
+Project.
+
+Satyanarayanan, M. (2017). The emergence of edge computing. *Computer, 50*(1), 30–39.
+
+Sethi, P., & Sarangi, S. R. (2017). Internet of Things: Architectures, protocols, and
+applications. *Journal of Electrical and Computer Engineering, 2017*, Article 9324035.
+
+Shi, W., Cao, J., Zhang, Q., Li, Y., & Xu, L. (2016). Edge computing: Vision and challenges.
+*IEEE Internet of Things Journal, 3*(5), 637–646.
+
+Yassein, M. B., Shatnawi, M. Q., Aljwarneh, S., & Al-Hatmi, R. (2017). Internet of Things:
+Survey and open issues of MQTT protocol. In *2017 International Conference on Engineering &
+MIS (ICEMIS)* (pp. 1–6). IEEE.
+
+*(17 references)*
+
+---
+
+## 8. Authenticity Statement
+
+> **This entire section is yours to write.** The brief requires you to describe your own prior
+> hands-on experience, what you learned, which concepts you found hardest, industry parallels
+> you have encountered, and insights from your own background. None of that can be supplied
+> for you. The prompts below indicate what each paragraph should cover; delete them as you
+> write.
+
+### 8.1 Prior hands-on experience
+
+*[ AUTHENTICITY — your own words. What did you build in the Embedded Systems module? Which
+microcontrollers, sensors or protocols had you used before this project? What transferred
+directly, and what did not? ]*
+
+### 8.2 What I learned during this analysis
+
+*[ AUTHENTICITY — your own words. Two or three specific things you did not know beforehand.
+Candidates from this project, if they match your experience: that an ESP32's single radio
+makes the operating channel a discovered value rather than a chosen one; that eduroam routes
+authentication by RADIUS realm rather than email domain; that replay protection keyed on a
