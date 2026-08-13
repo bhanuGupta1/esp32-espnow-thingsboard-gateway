@@ -74,3 +74,79 @@ DHT dht(DHT_PIN, DHT_KIND);
 // does not have to change if the network ever grows a second hop.
 
 static const uint8_t PROTO_VERSION   = 1;
+static const uint8_t MSG_SENSOR_DATA = 1;
+static const uint8_t NODE_ID         = 1;  // this board
+static const uint8_t ROOT_ID         = 0;  // the gateway
+static const uint8_t DEFAULT_TTL     = 3;
+
+#pragma pack(push, 1)
+typedef struct {
+  uint8_t  version;
+  uint8_t  msg_type;
+  uint8_t  src_id;
+  uint8_t  dst_id;
+  uint32_t boot_id;
+  uint32_t seq;
+  uint8_t  ttl;
+  uint8_t  hop_count;
+  float    temperature_c;
+  float    humidity_pct;
+  uint32_t uptime_ms;
+} mesh_packet_t;
+#pragma pack(pop)
+
+static_assert(sizeof(mesh_packet_t) == 26, "mesh_packet_t layout changed, update sketch 05 to match");
+
+// ===========================================================================
+// State
+// ===========================================================================
+
+static uint32_t bootId     = 0;  // randomised once per boot
+static uint32_t sequence   = 0;
+static uint32_t lastSendMs = 0;
+static uint32_t sendOk     = 0;
+static uint32_t sendFail   = 0;
+static uint32_t sensorFail = 0;
+
+static void macToString(const uint8_t *mac, char *out, size_t outLen) {
+  snprintf(out, outLen, "%02X:%02X:%02X:%02X:%02X:%02X",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+// ---------------------------------------------------------------------------
+// ESP-NOW send callback
+//
+// IMPORTANT: this signature is specific to the installed core. arduino-esp32
+// 3.3.x is built on ESP-IDF 5.5, which replaced the old
+//   void cb(const uint8_t *mac, esp_now_send_status_t status)
+// with the tx_info form below. Older tutorials use the old form and will not
+// compile against this core. The destination MAC now lives in tx_info->des_addr.
+// ---------------------------------------------------------------------------
+static void onEspNowSent(const esp_now_send_info_t *tx_info, esp_now_send_status_t status) {
+  char macStr[18];
+  macToString(tx_info->des_addr, macStr, sizeof(macStr));
+
+  if (status == ESP_NOW_SEND_SUCCESS) {
+    sendOk++;
+    Serial.printf("[NODE] send to %s : OK (link-layer ack received)\n", macStr);
+  } else {
+    sendFail++;
+    Serial.printf("[NODE] send to %s : FAILED (no ack) ok=%lu fail=%lu\n",
+                  macStr, (unsigned long)sendOk, (unsigned long)sendFail);
+    Serial.println("[NODE]   likely causes: wrong gateway MAC, wrong channel, gateway powered off");
+  }
+}
+
+static bool gatewayMacIsStillPlaceholder() {
+  for (int i = 0; i < 6; i++) {
+    if (GATEWAY_MAC[i] != 0xAA) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void setupRadio() {
+  // Station mode brings the radio up. It does NOT associate with anything.
+  WiFi.mode(WIFI_STA);
+
