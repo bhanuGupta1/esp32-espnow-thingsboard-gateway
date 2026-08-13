@@ -251,3 +251,88 @@ static_assert(sizeof(mesh_packet_t) == 26, "layout changed");
 26 bytes against an ESP-NOW payload limit of 250. `#pragma pack(1)` removes compiler padding
 so the layout is deterministic.
 
+### 5.2 Field justification
+
+| Field | Purpose |
+|---|---|
+| `version` | Allows the format to change without silently misinterpreting old packets |
+| `msg_type` | Room for future message types (commands, acknowledgements) on one channel |
+| `src_id`, `dst_id` | Addressing. Makes the packet routable in principle, not just broadcast |
+| `boot_id` | Distinguishes a sender restart from a replay of old packets. See §6 |
+| `seq` | Ordering and duplicate detection within one sender session |
+| `ttl`, `hop_count` | Mesh-ready. Carried but never acted on — see below |
+| `temperature_c`, `humidity_pct` | The payload |
+| `uptime_ms` | Lets the receiver observe sender liveness independently of its own clock |
+
+**On `ttl` and `hop_count`:** these are present so that the packet format would not have to
+change if the network grew a second hop. They are never decremented, because in a one-hop
+root/node topology there is nothing to forward to. Including them is a design decision about
+future-proofing, not a claim of implemented functionality.
+
+**No checksum field.** 802.11 already CRC-checks every frame it delivers, so a corrupted
+frame is dropped by the radio before the application sees it. The gateway's length, version
+and range checks catch anything structurally wrong that survives. Adding an application-layer
+checksum would duplicate work already done in hardware.
+
+### 5.3 The `static_assert`
+
+The struct is duplicated verbatim in both sketches. Arduino sketch folders are separate
+compilation units with no shared-header mechanism, so there is no way to include it from one
+place. The assertion exists because a silent layout difference between the two copies would
+present at runtime as *"the gateway rejects every single packet on length"* — a failure that
+looks like a radio problem and is unpleasant to diagnose. The assertion converts it into a
+compile error instead. Both sketches compiling is proof that the two definitions agree.
+
+### 5.4 Gateway validation
+
+Every arriving frame must pass all of the following, or it is discarded and counted:
+
+- length **exactly** `sizeof(mesh_packet_t)` — not "at least"
+- `version == 1`
+- `msg_type == 1`
+- `dst_id == 0`
+- `src_id == 1`
+- neither float is `NaN`
+- `−40 ≤ temperature_c ≤ 80`
+- `0 ≤ humidity_pct ≤ 100`
+
+The bounds are deliberately wider than the DHT11's rated range so that an unusually cold room
+is not mistaken for corruption. Across 634 received packets in testing, the invalid count
+remained **0**.
+
+---
+
+## 6. Deduplication
+
+### 6.1 Key and strategy
+
+The deduplication key is `(src_id, boot_id, seq)`. The strategy is **strict
+last-sequence-wins**: within one sender session, any sequence number at or below the highest
+already accepted is treated as a duplicate.
+
+**Justification.** ESP-NOW unicast is acknowledged at the 802.11 MAC layer and does not
+reorder over a two-radio link. A sequence number lower than the current baseline therefore
+indicates a retransmission or replay, not a late arrival. A sliding-window scheme would
+tolerate reordering at the cost of additional state and complexity, but would be solving a
+problem this link does not exhibit.
+
+**Forward jumps are gaps, not duplicates.** If the sequence goes 5 → 9, packets 6–8 were
+lost, not repeated. The implementation accepts 9 and moves the baseline up. Getting this
+backwards is a common error: a receiver that demands contiguous sequence numbers stops
+working permanently after the first dropped packet.
+
+### 6.2 Why `boot_id` is load-bearing
+
+Board 1 randomises `boot_id` on every power-up using `esp_random()` and restarts its sequence
+numbering at 1.
+
+Without `boot_id`, a restart would be indistinguishable from a replay of old packets. Every
+post-restart packet would carry a sequence number far below the stored baseline and would be
+rejected — permanently. The node would simply never come back.
+
+With it, a changed `boot_id` tells the gateway "new session, rebase" and the sequence baseline
+resets. This was verified repeatedly: six distinct boot IDs were observed across the test
+session as the board was power-cycled by uploads and unplugs, and the gateway re-synchronised
+correctly every time without a single false duplicate.
+
+### 6.3 The mirror case
