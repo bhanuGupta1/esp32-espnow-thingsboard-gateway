@@ -328,3 +328,86 @@ produce values that later stages cannot be built without.
 | 4 | 2 | — | **valid Board 2 readings** |
 | 5 | 2 | `03_board2_gateway_info` | — |
 | 6 | 2 | — | **record Board 2's station MAC** |
+| 7 | — | ThingsBoard + `secrets.h` | device created, token and Wi-Fi filled in |
+| 8 | 2 | `05_board2_gateway_cloud` | gateway online first |
+| 9 | 2 | — | **record the connected Wi-Fi channel** |
+| 10 | 1 | edit `04_...` | paste in the MAC (step 6) and channel (step 9) |
+| 11 | 1 | `04_board1_espnow_sender` | upload |
+| 12 | both | — | power both boards |
+| 13 | 2 | — | confirm ESP-NOW packets arrive |
+| 14 | 2 | — | confirm duplicates are rejected |
+| 15 | cloud | — | confirm combined JSON reaches ThingsBoard |
+| 16 | cloud | — | build dashboard widgets |
+
+Connect **one** board at a time for every upload.
+
+---
+
+## 9. Expected Serial Monitor output
+
+All output is prefixed `[NODE]` for Board 1 and `[GATEWAY]` for Board 2. Numbers below are
+illustrative.
+
+### `01_board1_dht_test` — Board 1
+
+```
+[NODE] ============================================
+[NODE] 01_board1_dht_test
+[NODE] DHT11 on GPIO4, reading every 2000 ms
+[NODE] ============================================
+[NODE] Note: the first read or two often return NaN on a DHT11.
+[NODE] That is normal. Persistent NaN means a wiring problem.
+[NODE] read 1 FAILED (NaN)  fails=1
+[NODE]   check: yellow data wire on GPIO4, green on 3V3, orange on GND
+[NODE] read 2  temperature=23.0 C  humidity=45.0 %  (fails=1)
+[NODE] read 3  temperature=23.0 C  humidity=45.0 %  (fails=1)
+```
+
+One or two leading NaN reads are normal and expected. What matters is that readings settle
+into plausible values and `fails` stops climbing.
+
+### `02_board2_dht_test` — Board 2
+
+Identical, with `[GATEWAY]` and `GPIO5`.
+
+### `03_board2_gateway_info` — Board 2
+
+```
+[GATEWAY] 03_board2_gateway_info
+[GATEWAY] station MAC (human readable) : XX:XX:XX:XX:XX:XX
+[GATEWAY]
+[GATEWAY] Copy the next line into 04_board1_espnow_sender.ino:
+[GATEWAY] static uint8_t GATEWAY_MAC[6] = { 0xXX, 0xXX, 0xXX, 0xXX, 0xXX, 0xXX };
+[GATEWAY]
+[GATEWAY] scanning for 2.4 GHz access points ...
+[GATEWAY] 7 network(s) visible:
+[GATEWAY]   ch  rssi  security  ssid
+[GATEWAY]    6   -48  secured   YourNetwork
+[GATEWAY]   11   -71  secured   Neighbour
+[GATEWAY] Every channel above is a 2.4 GHz channel, because that is
+[GATEWAY] the only band this radio has. A missing SSID means 5 GHz only.
+```
+
+**This sketch prints a paste-ready C array line.** Use it. Hand-transcribing six hex bytes is
+where this step usually goes wrong.
+
+If your home network does not appear in the scan list, it is 5 GHz-only and Board 2 will
+never connect to it.
+
+### `05_board2_gateway_cloud` — Board 2
+
+```
+[GATEWAY] 05_board2_gateway_cloud
+[GATEWAY] packet size = 26 bytes (ESP-NOW limit is 250)
+[GATEWAY] connecting to "YourNetwork" ...
+....
+[GATEWAY] Wi-Fi connected
+[GATEWAY] station MAC = XX:XX:XX:XX:XX:XX
+[GATEWAY] ip=192.168.1.42  rssi=-49 dBm
+[GATEWAY] --------------------------------------------------------
+[GATEWAY] ACTIVE 2.4 GHz CHANNEL = 6
+[GATEWAY] Put this in sketch 04: ESPNOW_CHANNEL = 6
+[GATEWAY] --------------------------------------------------------
+[GATEWAY] ESP-NOW listening on channel 6, expecting 26 byte packets
+[GATEWAY] MQTT target thingsboard.cloud:1883 topic v1/devices/me/telemetry client_id p1gw-XXXXXXXXXXXX
+[GATEWAY] publishing every 10000 ms, node goes stale after 20000 ms
