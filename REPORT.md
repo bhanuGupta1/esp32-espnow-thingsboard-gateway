@@ -82,3 +82,88 @@ the integer pin number, so the code uses `4` and `5` rather than the string labe
   so no external resistor was required.
 - Only one board was connected during each firmware upload, to eliminate the risk of
   flashing the wrong image to the wrong board.
+- Both boards are powered simultaneously for operation.
+
+### 2.4 Photographic evidence
+
+- `photo_01_both_boards_no_wire.jpeg` — both boards operating, separately powered, with no
+  physical connection between them. This is the primary evidence that the link is wireless.
+- `photo_02_wiring_detail_dht11.jpeg` — wire colours and DHT11 module.
+- `photo_03_board_on_breadboard.jpeg` — ESP32 straddling the breadboard centre gap, pin
+  labels legible.
+
+---
+
+## 3. Hardware substitution: DHT11 in place of BMP280
+
+The original project brief specified BMP280 pressure and temperature sensors. The hardware
+actually available was DHT11. This is a documented substitution, and it changes what the
+system measures.
+
+**Consequences:**
+
+- The measured quantities are **temperature (°C) and relative humidity (% RH)**. No
+  pressure is measured anywhere in this project, and no altitude is derived.
+- The DHT11 uses a single-wire bit-banged protocol on one GPIO, not I²C. No I²C bus is used
+  and no BMP280 libraries are installed.
+- The DHT11 is a low-resolution part: approximately ±2 °C and ±5 % RH, with roughly 1 °C
+  quantisation. This is visible in the results as stepped rather than smooth traces.
+- The sensor must not be read more often than once per second. The implementation reads
+  every two seconds.
+
+**What is unaffected.** The substitution changes only the sensing layer. ESP-NOW transport,
+packet design, addressing, deduplication, aggregation, MQTT publishing and the cloud
+dashboard are all independent of which sensor supplies the numbers. Substituting humidity
+for pressure gave the system two measurands rather than one, which is arguably a slightly
+richer demonstration of the aggregation logic than temperature-plus-pressure would have been,
+since both quantities come from the same sensor and travel through the same code path.
+
+### 3.1 Assessment: did the substitution weaken the demonstration?
+
+On balance, no — but it moved the cost from one place to another rather than eliminating it.
+
+**What was genuinely lost.** Two things. First, no I²C experience. A BMP280 is an I²C device,
+so the original brief would have required handling device addressing, bus pull-ups, and
+potentially two devices sharing one bus. The DHT11 is a single-wire bit-banged protocol on
+one GPIO with the pull-up already on the module, which is strictly simpler. That is a
+reduction in scope, and it is fair to say the sensing layer of this project is easier than
+the brief intended.
+
+Second, resolution. The DHT11 quantises to roughly 1 °C, which is why the dashboard traces in
+§8 appear as staircases rather than curves. A BMP280 resolves to about 0.01 °C and would have
+produced visibly smoother, more convincing charts from identical code.
+
+**What was unaffected.** Everything above the sensing layer. The packet carries two `float`
+values and does not care what physical quantity they represent; ESP-NOW transport,
+addressing, deduplication, aggregation, MQTT publishing and the dashboard are all identical
+regardless of sensor. Since the project's stated aims are about the *network and data path*
+rather than about sensing, the substitution leaves the assessed content intact.
+
+**What was arguably gained.** Humidity turned out to be a better demonstration variable than
+pressure would have been. Indoor barometric pressure is very nearly static over the timescale
+of a live demonstration — it would have produced a flat line for several hours. Humidity
+responds within seconds to a hand or breath near the sensor. During testing, warming Board 1's
+sensor by hand drove its reading from 21.4 °C to 28.9 °C with humidity falling from 48 % to
+31 %, and both relaxed back toward ambient once released (§8.7). That visible, controllable,
+bidirectional response makes it possible to prove the entire chain — sensor to ESP-NOW to
+gateway to MQTT to dashboard — live in about fifteen seconds. A pressure sensor could not
+have done that indoors.
+
+The honest summary is that the substitution simplified the hardware interface, degraded the
+chart resolution, and improved the demonstrability. For a project assessed on the data path
+rather than on sensing, that is close to a neutral trade.
+
+---
+
+## 4. Architecture
+
+### 4.1 Topology
+
+```
+   BOARD 1  (Remote Sensor Node, node_id = 1)
+   MAC 44:1D:64:F5:FA:24
+   ┌──────────────────────────────┐
+   │ DHT11 on GPIO4               │
+   │ Wi-Fi station mode, radio up │
+   │ NOT associated with any AP   │
+   │ channel pinned manually      │
