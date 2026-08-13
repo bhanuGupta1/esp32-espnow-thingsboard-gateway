@@ -255,3 +255,89 @@ which uses a piezoresistive element and resolves to roughly 0.01 °C, would prod
 data from identical code. A second effect observed during testing was **self-heating**: the
 gateway board, running the enterprise Wi-Fi supplicant and an always-active radio, dissipates
 several hundred milliwatts within centimetres of its own sensor, and read consistently warmer
+than the remote node until both reached thermal equilibrium.
+
+### 3.2 Data processing algorithms
+
+Three algorithms are of interest.
+
+**Sequence-based deduplication** implements a strict last-sequence-wins rule with wrap-aware
+comparison. Rather than the naive test `seq <= last_seq`, the implementation computes the
+signed difference `(int32_t)(seq - last_seq)`, which remains correct across the unsigned
+32-bit rollover. This is the same serial number arithmetic described in RFC 1982 (Elz &
+Bush, 1996), developed for DNS zone serial numbers and applicable wherever a monotonic
+counter of finite width must be compared.
+
+**Session identification** uses a hardware random number generator to select a 32-bit
+identifier at each power-up. The probability of collision with the currently remembered value
+is 2⁻³², which bounds the failure mode: the design is probabilistically rather than absolutely
+sound, and the report is precise about this.
+
+**Liveness detection** compares elapsed time against a threshold using unsigned modular
+subtraction, which is inherently wrap-safe for interval comparison. A latch was added after
+review because the *absence* of packets across a full 49.7-day counter rollover would
+otherwise cause the computed age to wrap through zero and briefly report the node as online.
+
+### 3.3 Network topology
+
+The physical topology is a **one-hop star**: one root and one leaf. The packet format,
+however, carries time-to-live and hop-count fields and uses explicit source and destination
+addressing rather than broadcast, which would permit a multi-hop topology without changing the
+wire format.
+
+This distinction between an implemented topology and a supported one is worth drawing
+carefully. Mesh networking in the IoT literature generally implies dynamic route discovery,
+multi-hop forwarding and self-healing on node failure (Al-Fuqaha et al., 2015). None of these
+is demonstrated here, and with two radios none can be. The honest characterisation is a
+two-node prototype with a mesh-ready packet design.
+
+Star topologies exhibit the properties the analysis should acknowledge: minimum latency, since
+every node is one hop from the root; simple addressing; and a single point of failure at the
+root. Mesh topologies trade latency and complexity for resilience. For a deployment of a few
+nodes within radio range of a gateway, the star is the appropriate choice, and the ESP-NOW
+peer limit of twenty encrypted peers reinforces it.
+
+### 3.4 Edge computing
+
+The gateway performs four functions that would otherwise fall to the cloud: validation,
+deduplication, aggregation and liveness determination. This follows the edge computing
+rationale set out by Shi et al. (2016) and Satyanarayanan (2017), in which computation moves
+toward the data source to reduce latency, bandwidth and dependence on connectivity.
+
+The measurable benefit here is bandwidth. Forwarding every frame unprocessed would produce
+twelve cloud messages per minute from two sensors; aggregation produces six, each carrying
+both readings. Invalid and duplicate frames are discarded before consuming any cloud resource
+at all.
+
+The second benefit is **operational independence**. The gateway continues validating,
+deduplicating and holding sensor state while the cloud connection is down, publishing when it
+returns. The remote node is entirely unaware of cloud availability. This partitioning — local
+correctness independent of remote availability — is the property Bonomi et al. (2012) identify
+as central to fog computing.
+
+*(≈ 780 words)*
+
+---
+
+## 4. Cloud Infrastructure Standards and Methodologies
+
+### 4.1 Cloud service models
+
+ThingsBoard was selected over the major hyperscaler IoT offerings. **AWS IoT Core** provides
+device shadows, fine-grained IAM and integration with the wider AWS ecosystem, but requires
+X.509 certificate provisioning per device and carries a steeper configuration burden.
+**Azure IoT Hub** offers a comparable device-twin abstraction with strong enterprise identity
+integration. **Google Cloud IoT Core** was retired in August 2023, which is itself a
+consideration when selecting a managed service: platform discontinuation is a genuine
+architectural risk.
+
+ThingsBoard's advantages for this deployment are a permissive free tier, token authentication
+that a constrained device can implement without a TLS stack, and an open-source edition
+permitting later self-hosting. That last property matters: it bounds vendor lock-in, since the
+same telemetry schema and rule chains can migrate to self-hosted infrastructure.
+
+### 4.2 Database standards
+
+ThingsBoard abstracts persistence, but the underlying design is a **time-series store**.
+Time-series databases optimise for append-heavy workloads with time-ordered access, using
+column-oriented storage, timestamp delta encoding and automatic retention policies —
