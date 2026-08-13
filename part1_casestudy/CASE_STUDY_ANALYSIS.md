@@ -341,3 +341,89 @@ same telemetry schema and rule chains can migrate to self-hosted infrastructure.
 ThingsBoard abstracts persistence, but the underlying design is a **time-series store**.
 Time-series databases optimise for append-heavy workloads with time-ordered access, using
 column-oriented storage, timestamp delta encoding and automatic retention policies —
+characteristics that relational schemas serve poorly at scale (Jensen et al., 2017).
+
+ThingsBoard supports PostgreSQL for entity data with Cassandra or TimescaleDB for telemetry.
+The relevant standards question for this project is **retention and downsampling**: telemetry
+at ten-second resolution accumulates 8,640 points per key per day, and ten keys produce 86,400
+points daily from a single device. Production deployments require a downsampling policy —
+retaining full resolution for days, hourly aggregates for months — a discipline this prototype
+does not implement.
+
+### 4.3 API standards
+
+ThingsBoard exposes three device-facing transports over the same credential: MQTT, HTTP and
+CoAP. The HTTP interface is REST, using the token in the URL path
+(`/api/v1/{token}/telemetry`); the MQTT interface uses the token as the username. This is
+worth noting as a design observation: **the same secret is used in three protocols with
+different exposure characteristics**, and placing a credential in a URL path is materially
+worse than placing it in a message field, since URLs are routinely logged by proxies and
+servers.
+
+The server-side REST API provides entity and telemetry query endpoints with JWT
+authentication, following conventional REST resource modelling. Aggregation and interval
+parameters on the telemetry endpoint push aggregation into the query layer, which is the
+correct place for it.
+
+### 4.4 DevOps methodologies
+
+The project applies a modest but real DevOps practice. Firmware is version-controlled in Git
+with credentials excluded through `.gitignore` and a placeholder template committed in their
+place. A verification script compiles all five sketches, and a clean compile is meaningful
+here beyond syntax checking: the packet structure is duplicated across two sketches with a
+compile-time size assertion in each, so successful compilation confirms both boards agree on
+the wire format.
+
+The gap against industry practice is honest to state: there is no continuous integration, no
+automated test suite, and no over-the-air update mechanism. OTA is the significant omission
+for any real deployment, since physical access for reflashing does not scale beyond a handful
+of devices.
+
+### 4.5 Monitoring standards
+
+Observability is implemented at two levels. The device emits structured serial logs with
+consistent prefixes, and — more usefully — publishes its own operational counters as telemetry
+alongside the sensor data: packets received, duplicates rejected, frames from unexpected
+senders, node liveness and packet age.
+
+This is the design decision most worth defending. **Operational metrics travel through the
+same pipeline as the data they describe**, so the dashboard can distinguish "the sensor reads
+21 °C" from "the sensor last reported 40 seconds ago and four frames have been rejected". This
+mirrors the RED method — rate, errors, duration — applied to a device rather than a service,
+and it is what makes silent failure visible.
+
+*(≈ 720 words)*
+
+---
+
+## 5. Challenges and Risk Analysis
+
+### 5.1 Technical challenges
+
+**The single-radio constraint** governs the entire design. Because the gateway's channel is
+determined by the access point, the node's channel must be configured to match, and the
+commissioning order is fixed: the gateway must be running before the node can be configured.
+The deployment network presented access points on channels 1, 6 and 11, making this a live
+operational concern rather than a theoretical one.
+
+**Silent failure modes** proved the most demanding class of problem. Three defects in this
+system produce no error message: a channel mismatch causes sends to report success while
+nothing is received; Wi-Fi power save parks the radio between beacon intervals so frames
+arriving in those windows are simply not heard; and an undersized MQTT client buffer causes
+`publish()` to return false and transmit nothing. Each was addressed by verifying state rather
+than assuming it — reading the channel back after setting it, disabling power save explicitly,
+and sizing the buffer against the actual payload.
+
+**Concurrency** presented a subtler problem. The ESP-NOW receive callback executes on the
+Wi-Fi task while the main loop runs on the application task. An independent code review
+identified that `volatile` counters, which prevent compiler caching, do not make
+read-modify-write sequences atomic across tasks: a counter incremented in the callback while
+the main loop performed a read-print-reset could silently lose increments. The remedy was
+`std::atomic` with an atomic exchange for the read-and-clear.
+
+### 5.2 Security risks
+
+Assessed against the OWASP IoT Top 10 (OWASP Foundation, 2018), the deployment carries four
+material risks: **lack of transport encryption** on both the radio and cloud legs; **insecure
+network services**, in that the gateway accepts frames from unauthenticated senders;
+**insecure data storage**, with credentials in flash recoverable over USB; and **insufficient
