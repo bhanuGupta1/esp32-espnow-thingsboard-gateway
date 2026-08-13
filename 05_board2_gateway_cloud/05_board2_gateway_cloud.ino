@@ -616,3 +616,91 @@ static int buildPayload(char *buf, size_t bufLen) {
 
   return ok ? n : -1;
 }
+
+static void publishTelemetry() {
+  if (millis() - lastPublishMs < PUBLISH_INTERVAL_MS) {
+    return;
+  }
+  lastPublishMs = millis();
+
+  char payload[512];
+  int  len = buildPayload(payload, sizeof(payload));
+  if (len < 0) {
+    Serial.println("[GATEWAY] payload build failed (would have been truncated), skipping publish");
+    return;
+  }
+
+  uint32_t ageMs  = node1HaveEver ? (millis() - node1LastRxMs) : 0;
+  bool     online = node1HaveEver && (ageMs < NODE_STALE_TIMEOUT_MS);
+
+  Serial.printf("[GATEWAY] local_ok=%s  node1_online=%s  node1_age=%lu ms  "
+                "received=%lu  duplicates=%lu  invalid=%lu\n",
+                localOk ? "yes" : "no",
+                online ? "yes" : "no",
+                (unsigned long)ageMs,
+                (unsigned long)espnowReceivedCount,
+                (unsigned long)duplicateCount,
+                (unsigned long)rxInvalidCount);
+
+  if (!mqtt.connected()) {
+    Serial.printf("[GATEWAY] MQTT offline, payload not sent: %s\n", payload);
+    return;
+  }
+
+  if (mqtt.publish(MQTT_TOPIC, payload)) {
+    Serial.printf("[GATEWAY] MQTT published %d bytes: %s\n", len, payload);
+  } else {
+    Serial.printf("[GATEWAY] MQTT publish FAILED (state=%d): %s\n", mqtt.state(), payload);
+  }
+}
+
+// ===========================================================================
+// Arduino entry points
+// ===========================================================================
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);  // let the USB serial port settle so the banner is not lost
+  Serial.println();
+  Serial.println("[GATEWAY] ============================================");
+  Serial.println("[GATEWAY] 05_board2_gateway_cloud");
+  Serial.println("[GATEWAY] ============================================");
+  Serial.printf("[GATEWAY] packet size = %u bytes (ESP-NOW limit is 250)\n",
+                (unsigned)sizeof(mesh_packet_t));
+
+#if !DEDUP_IMPLEMENTED
+  Serial.println("[GATEWAY] --------------------------------------------------------");
+  Serial.println("[GATEWAY] WARNING isDuplicate() is still the stub. Every packet is");
+  Serial.println("[GATEWAY] accepted, so duplicate_count will stay at 0 and the");
+  Serial.println("[GATEWAY] duplicate-rejection acceptance check cannot pass. Write");
+  Serial.println("[GATEWAY] the function, then set DEDUP_IMPLEMENTED to 1.");
+  Serial.println("[GATEWAY] --------------------------------------------------------");
+#endif
+
+  dht.begin();
+
+  // Wi-Fi first: the access point decides the channel that ESP-NOW must use.
+  setupWifi();
+  setupEspNow();
+  setupMqtt();
+
+  Serial.printf("[GATEWAY] publishing every %lu ms, node goes stale after %lu ms\n",
+                (unsigned long)PUBLISH_INTERVAL_MS,
+                (unsigned long)NODE_STALE_TIMEOUT_MS);
+}
+
+void loop() {
+  ensureWifi();
+  ensureMqtt();
+  mqtt.loop();
+
+  processReceivedPackets();
+  readLocalSensor();
+  publishTelemetry();
+
+  if (rxQueueFullCount > 0) {
+    Serial.printf("[GATEWAY] WARNING receive queue overflowed %lu time(s)\n",
+                  (unsigned long)rxQueueFullCount);
+    rxQueueFullCount = 0;
+  }
+}
