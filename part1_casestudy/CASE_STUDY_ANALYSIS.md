@@ -170,3 +170,88 @@ the only component that speaks both, and it is therefore the only component requ
 credentials for either network.
 
 ### 2.4 Security framework
+
+![Security model](figures/fig3_security.png)
+
+**Figure 3** — Security model: trust boundaries, implemented controls, residual exposure.
+
+The system implements four controls and leaves four significant exposures.
+
+**Implemented.** Structural and plausibility validation rejects malformed frames. Replay
+rejection through the sequence mechanism discards captured frames retransmitted later. Source
+MAC filtering discards frames from any address other than the expected node. Credentials are
+excluded from version control and the published repository was scanned before distribution.
+
+**Not implemented.** ESP-NOW payloads are unencrypted, so anyone with a receiver in range can
+read the telemetry. Senders are not cryptographically authenticated. MQTT runs without TLS, so
+the access token traverses the network in clear text on every connection. The WPA2-Enterprise
+configuration does not validate the RADIUS server certificate, exposing institutional
+credentials to a rogue access point. Credentials are compiled into the firmware image and are
+recoverable over USB.
+
+The most instructive weakness concerns **the difference between an identifier and an
+authenticator**. The `src_id` field within each frame is a claim by the sender, not evidence
+of identity. Because the gateway accepts unregistered, unencrypted peers, any ESP-NOW device
+in range could construct a well-formed frame that passes every validation check. The damaging
+consequence is not a false reading on a dashboard: an injected frame carrying a high sequence
+number under the live session identifier advances the deduplication baseline, after which
+every genuine frame from the real node is rejected as a duplicate until that node reboots and
+selects a new session identifier. A single forged frame can silence the legitimate sensor
+indefinitely.
+
+This is worth generalising. Replay protection keyed on a monotonic counter becomes an attack
+surface whenever an unauthenticated party can advance that counter. The integrity mechanism
+and the availability property are coupled, and the coupling is not obvious from the design.
+The mitigation implemented — MAC filtering — raises the effort required but does not solve the
+problem, since 802.11 source addresses are forgeable by anyone capable of injecting frames.
+The correct remedy is ESP-NOW's built-in encryption using a primary master key and per-peer
+local master keys, which provides link-layer confidentiality and sender authentication
+together. This aligns with the guidance in the OWASP IoT Top 10 concerning insecure network
+services and lack of transport encryption (OWASP Foundation, 2018).
+
+### 2.5 Scalability design
+
+**Vertical scaling** at the edge is bounded by the ESP32 itself: 520 KB SRAM, a dual-core
+240 MHz processor, and a 4 MB flash partition of which the gateway firmware consumes 77 per
+cent once the WPA2-Enterprise supplicant is included. Headroom exists for additional
+processing but not for a substantially larger application.
+
+**Horizontal scaling** at the edge is limited by three factors. The deduplication state is a
+single slot rather than an array indexed by source, so additional nodes require a
+straightforward but necessary code change. ESP-NOW permits twenty encrypted peers, which caps
+an authenticated star topology. Channel contention grows with node count, since all nodes
+share one channel.
+
+**Cloud-tier scaling** is the responsibility of the platform. ThingsBoard supports horizontal
+scaling through clustered deployment with Kafka for message queuing and Cassandra or
+TimescaleDB for time-series persistence. The binding constraint in this deployment is not the
+cloud tier — it is the single gateway, which is an unreplicated point of failure for every
+node behind it.
+
+*(≈ 990 words)*
+
+---
+
+## 3. IoT Theory and Scientific Foundation
+
+### 3.1 Sensor technology
+
+The DHT11 combines two distinct transduction principles in one package.
+
+**Humidity** is measured capacitively. A polymer dielectric sits between two electrodes;
+water molecules absorbed from the air alter the dielectric permittivity, and hence the
+capacitance, approximately linearly with relative humidity. The device reports 20–90 per cent
+RH with a stated accuracy of ±5 per cent (Aosong Electronics, 2019).
+
+**Temperature** is measured by a negative temperature coefficient thermistor, whose resistance
+falls as temperature rises according to the Steinhart–Hart relation. The DHT11's onboard
+8-bit microcontroller performs the linearisation and calibration internally, presenting a
+digital result rather than a raw resistance.
+
+The scientific limitation that most affects this project is **quantisation**. The DHT11
+resolves to approximately 1 °C and 1 per cent RH, which is directly visible in the recorded
+data as stepped rather than continuous traces. A higher-resolution device such as the BME280,
+which uses a piezoresistive element and resolves to roughly 0.01 °C, would produce smoother
+data from identical code. A second effect observed during testing was **self-heating**: the
+gateway board, running the enterprise Wi-Fi supplicant and an always-active radio, dissipates
+several hundred milliwatts within centimetres of its own sensor, and read consistently warmer
