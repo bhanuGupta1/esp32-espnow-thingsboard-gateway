@@ -674,3 +674,87 @@ blocked everything.
 **The second-hardest part was understanding a constraint rather than writing code.**
 
 An ESP32 has one radio and therefore one channel. Because the gateway must associate with an
+access point to reach the cloud, the access point *dictates* the gateway's channel — it is a
+value discovered at runtime, not chosen at design time. The sensor node must then be pinned to
+that same channel by hand.
+
+This single fact determines the entire structure of the project: it is why the gateway must be
+flashed and run before the node can even be configured, why the node deliberately never joins
+the access point, and why the node reads its channel back after setting it. None of that is
+obvious from the ESP-NOW documentation, which presents channel as a simple configuration
+parameter. Recognising that it is a *discovered* value was the conceptual turning point in the
+design.
+
+**A trap avoided rather than a difficulty overcome.**
+
+Arduino-ESP32 3.3.x is built on ESP-IDF 5.5, which changed both ESP-NOW callback signatures.
+The widely published form taking a bare `const uint8_t *mac` does not compile against this
+core. Rather than copying a tutorial, the installed `esp_now.h` was read directly before any
+callback was written, and both sketches compiled without error on the first attempt as a
+result. Had this been discovered by trial and error instead, it would have presented as an
+obscure incompatible-pointer error with no obvious connection to the core version. Checking
+the installed headers cost a few minutes and saved an unknown but probably large amount of
+debugging.
+
+**What we would do differently.**
+
+1. **Test the network path first.** Wi-Fi association and an MQTT round trip should have been
+   proved before any ESP-NOW code was written. Both turned out to be the risky parts —
+   ESP-NOW itself worked on the first attempt.
+2. **Pin the gateway to a specific access point by BSSID.** The institutional network has
+   access points on channels 1, 6 and 11. If the gateway roams to a different channel, the
+   ESP-NOW link silently dies while Wi-Fi and MQTT continue to look healthy — the worst kind
+   of failure. The enterprise `WiFi.begin()` overload accepts a BSSID argument for exactly
+   this purpose.
+3. **Build the evidence-capture tooling earlier.** A serial monitor that attaches *without*
+   resetting the board proved essential for observing accumulated state such as stale
+   detection and packet counters. Standard serial monitors reset the board on connect, which
+   destroys precisely the state being measured. This was written partway through testing and
+   should have existed from the start.
+4. **Provision credentials at runtime rather than at compile time.** Compiling institutional
+   Wi-Fi credentials into the firmware means the board physically carries them and they are
+   recoverable over USB. Storing them in NVS, entered once at first boot, would remove that
+   exposure entirely.
+
+**What we learned.**
+
+The most transferable lesson is that in embedded networking, the difficult failures are the
+*silent* ones. Three separate issues in this project would have produced no error message at
+all: a mismatched ESP-NOW channel (sends report success, nothing arrives), Wi-Fi power save
+parking the radio (intermittent loss resembling poor range), and an undersized MQTT buffer
+(`publish()` returns `false` and nothing is transmitted). None would have thrown an exception
+or logged a warning by default.
+
+The defence against all three is the same, and it is the habit this project most reinforced:
+**verify state rather than assume it**. Read the channel back after setting it. Print the
+discovered channel rather than trusting the configured one. Check the return value of
+`publish()`. Count invalid packets explicitly rather than assuming zero. Every diagnostic line
+in the final firmware exists because it converts a silent failure into a visible one — and
+during testing, several of them did precisely that.
+
+> **[Both members]** Adjust the emphasis above to match your own experience, and add a
+> sentence each on what you personally took from the project.
+
+---
+
+## Appendices
+
+- **A** — Wiring tables (§2.2) and full pin assignments
+- **B** — Serial capture logs: `evidence/01_` through `evidence/06_`
+- **C** — Source code: five Arduino sketches, `secrets.example.h`, `build.ps1`
+- **D** — ThingsBoard device setup and dashboard telemetry key reference (`README.md` §10)
+
+### Telemetry key reference
+
+| Key | Type | Meaning |
+|---|---|---|
+| `gateway_temperature` | number | Board 2 local DHT11, °C |
+| `gateway_humidity` | number | Board 2 local DHT11, % RH |
+| `gateway_sensor_ok` | boolean | Last local read succeeded |
+| `node1_temperature` | number | Board 1 DHT11, °C, via ESP-NOW |
+| `node1_humidity` | number | Board 1 DHT11, % RH, via ESP-NOW |
+| `node1_sequence` | number | Sequence number of the last accepted packet |
+| `node1_age_ms` | number | Milliseconds since the last valid packet |
+| `node1_online` | boolean | False once `node1_age_ms` exceeds 20000 |
+| `duplicate_count` | number | Packets rejected as duplicates since boot |
+| `espnow_received_count` | number | Packets passing validation since boot |
