@@ -246,3 +246,85 @@ Install via **Tools → Manage Libraries…** in the IDE, or on the command line
 ```
 arduino-cli lib install "DHT sensor library" "Adafruit Unified Sensor" "PubSubClient"
 ```
+
+Note the near-miss names in the library index. You want `PubSubClient`, not `PubSubClient3`,
+`TBPubSubClient`, or `MQTTPubSubClient`. You want `DHT sensor library`, not `DHT11`,
+`DHTlib`, or `DHT sensor library for ESPx`.
+
+### ESP-NOW callback signatures on this core
+
+Arduino-ESP32 3.3.x sits on ESP-IDF 5.5, which **changed both ESP-NOW callback signatures.**
+Nearly every ESP-NOW tutorial online predates this and will not compile:
+
+```c
+// This core (verified in the installed esp_now.h):
+void onSent(const esp_now_send_info_t *tx_info, esp_now_send_status_t status);   // MAC: tx_info->des_addr
+void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int data_len); // MAC: info->src_addr
+
+// The old form, which will NOT compile here:
+void onSent(const uint8_t *mac, esp_now_send_status_t status);
+void onRecv(const uint8_t *mac, const uint8_t *data, int data_len);
+```
+
+If you copy code in from elsewhere and get a cryptic error about an incompatible pointer or
+argument type on `esp_now_register_send_cb`, this is why.
+
+### build.ps1
+
+A thin wrapper around the arduino-cli bundled inside Arduino IDE 2 (it is not on `PATH`).
+Optional — the IDE does the same jobs, except for `-NoReset`.
+
+`-NoReset` matters for the stale-detection and reboot tests. Opening a serial port normally
+pulses RTS, which resets the ESP32 — and a reset wipes exactly the accumulated state those
+tests are about: `node1_age_ms`, the sequence baseline, the duplicate counter. The Arduino IDE
+Serial Monitor resets on connect too, so use `-NoReset` when you need to observe a board that
+is already running without disturbing it.
+
+```powershell
+.\build.ps1 -Ports                                 # list boards and COM ports
+.\build.ps1 -All                                   # compile all five sketches
+.\build.ps1 -Sketch 01                             # compile one
+.\build.ps1 -Sketch 01 -Upload -Port COM3
+.\build.ps1 -Monitor -Port COM3 -Seconds 20        # read serial, then exit
+.\build.ps1 -Monitor -NoReset -Port COM4           # attach without resetting the board
+.\build.ps1 -Sketch 01 -Upload -Monitor -Port COM3
+.\build.ps1 -Sketch 01 -Upload -Port COM3 -UploadSpeed 115200   # slow, reliable fallback
+```
+
+---
+
+## 7. Project layout
+
+```
+P1_espnow_mesh/
+  01_board1_dht_test/         Board 1 sensor bring-up, GPIO4
+  02_board2_dht_test/         Board 2 sensor bring-up, GPIO5
+  03_board2_gateway_info/     Board 2 station MAC + 2.4 GHz scan
+  04_board1_espnow_sender/    Board 1 final: ESP-NOW transmitter
+  05_board2_gateway_cloud/    Board 2 final: receiver + aggregator + MQTT
+    secrets.example.h         committed template
+    secrets.h                 real credentials, GITIGNORED
+  README.md
+  build.ps1
+  .gitignore
+```
+
+`secrets.h` lives inside the sketch folder because the Arduino build only sees files
+alongside the `.ino`. Sketch 04 needs no secrets — it never joins the network — so its two
+configurable values sit in a marked `CONFIG` block at the top of the `.ino`.
+
+---
+
+## 8. Exact upload order
+
+Do not skip ahead. Each stage exists to make the next one debuggable, and stages 6 and 9
+produce values that later stages cannot be built without.
+
+| # | Board | Sketch | What it proves / produces |
+|---|---|---|---|
+| 1 | 1 | `01_board1_dht_test` | compiles and uploads |
+| 2 | 1 | — | **valid Board 1 readings** |
+| 3 | 2 | `02_board2_dht_test` | compiles and uploads |
+| 4 | 2 | — | **valid Board 2 readings** |
+| 5 | 2 | `03_board2_gateway_info` | — |
+| 6 | 2 | — | **record Board 2's station MAC** |
