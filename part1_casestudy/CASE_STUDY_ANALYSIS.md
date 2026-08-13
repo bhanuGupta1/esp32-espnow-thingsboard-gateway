@@ -427,3 +427,88 @@ Assessed against the OWASP IoT Top 10 (OWASP Foundation, 2018), the deployment c
 material risks: **lack of transport encryption** on both the radio and cloud legs; **insecure
 network services**, in that the gateway accepts frames from unauthenticated senders;
 **insecure data storage**, with credentials in flash recoverable over USB; and **insufficient
+privacy protection**, since telemetry is readable in transit.
+
+The highest-severity finding is the availability attack described in §2.4, in which the
+deduplication mechanism can be turned against the system by an unauthenticated sender. It is
+notable because it was found by adversarial review rather than by testing — no functional test
+would have surfaced it, since the system behaves correctly under all non-hostile inputs.
+
+### 5.3 Scalability limitations
+
+The gateway is an unreplicated single point of failure. ESP-NOW caps encrypted peers at
+twenty. Deduplication state occupies one slot and requires modification for additional nodes.
+All nodes share a single channel, so contention rises with node count. At the cloud tier,
+free-tier message quotas would bind before the platform's technical limits.
+
+### 5.4 Data privacy
+
+Indoor temperature and humidity appear innocuous, but the analysis should not stop there.
+Environmental time-series data is a reliable **occupancy proxy**: humidity rises with
+respiration and temperature with body heat, so a sufficiently resolved series reveals when a
+space is occupied and by roughly how many people. Under GDPR Article 4, data that permits
+inference about an identifiable individual is personal data regardless of how innocuous the
+raw measurement appears (European Parliament & Council, 2016).
+
+For a deployment in a residence or an individual office, this would engage purpose limitation,
+data minimisation and storage limitation obligations, and a retention policy would be required
+rather than optional. The prototype implements none of these.
+
+### 5.5 Reliability
+
+Fault tolerance is partial. Wi-Fi and MQTT reconnection are rate-limited rather than blocking,
+node liveness is detected within twenty seconds, and last-known values persist so that
+dashboards degrade rather than break. Against that: `mqtt.connect()` is synchronous and can
+occupy the main loop for seconds against an unreachable broker; there is no local buffering,
+so telemetry generated while the cloud is unreachable is lost rather than queued; and there is
+no watchdog-driven recovery path. A production design would persist unsent telemetry to flash
+and forward it on reconnection.
+
+*(≈ 590 words)*
+
+---
+
+## 6. Recommendations and Future Directions
+
+**Infrastructure improvements.** Replace the single gateway with two gateways sharing the node
+set, eliminating the unreplicated failure point. Introduce local buffering of unsent telemetry
+in flash so that cloud unavailability degrades rather than discards data. Implement a
+retention and downsampling policy at the cloud tier before data volume forces one.
+
+**Technology upgrades.** Substitute the DHT11 with a BME280 or SHT31 to remove the
+quantisation artefacts and add barometric pressure. Adopt ESP32-C6 hardware for 802.15.4
+support, enabling Thread or Zigbee interoperability alongside ESP-NOW. Implement over-the-air
+firmware update, which is the single change with the greatest operational impact — physical
+reflashing does not scale.
+
+**Security enhancements**, in priority order:
+
+1. Enable ESP-NOW encryption with a primary master key and per-peer local master keys. This
+   addresses confidentiality and sender authentication together, and closes the availability
+   attack in §2.4.
+2. Move MQTT to TLS on port 8883, removing clear-text transmission of the access token.
+3. Provision credentials into NVS at first boot rather than compiling them into the image.
+4. Ship the institutional CA certificate so the RADIUS server is validated during enterprise
+   authentication.
+5. Add per-device rate limiting at the gateway, so a compromised or faulty node cannot
+   exhaust the cloud message quota.
+
+**Scalability solutions.** Convert the deduplication state to an array indexed by source
+identifier. Where node count exceeds the ESP-NOW peer limit, evaluate a mesh protocol with
+genuine routing — ESP-MESH or Thread — accepting the increased complexity in exchange for
+multi-hop coverage. Introduce adaptive transmission intervals so that nodes report more
+frequently only when readings change materially, reducing both radio contention and cloud
+volume.
+
+**Industry applications.** The architecture generalises to any setting where sensing must
+occur beyond network coverage but aggregation can occur within it: cold-chain monitoring in
+warehousing, where a gateway at the loading dock serves battery-powered nodes inside chilled
+storage; agricultural monitoring across a field with a single connected gateway at the
+farmhouse; and building management retrofits, where running network cable to each sensing
+point is prohibitive. In each case the economics favour many cheap unconnected nodes behind
+one connected gateway — which is precisely the pattern this project implements.
+
+*(≈ 390 words)*
+
+---
+
