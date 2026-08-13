@@ -548,6 +548,65 @@ very high sequence number under the currently live `boot_id` would advance the d
 baseline, after which **every genuine packet from Board 1 is rejected as a duplicate** until
 that board reboots and picks a new `boot_id`. A single forged frame could silence the real
 node indefinitely. That is a denial-of-service achieved through the integrity mechanism
+itself, which is a pattern worth recognising: replay protection keyed on a monotonic counter
+becomes an attack surface when the counter can be advanced by an unauthenticated party.
+
+The mitigation implemented is a source MAC check in the receive callback. This raises the
+required effort — an attacker must now discover and spoof Board 1's MAC rather than simply
+transmit — but it does not solve the problem, because 802.11 source addresses are trivially
+forgeable by anyone able to inject frames in the first place. It is a speed bump, and the
+report describes it as one.
+
+The actual fix is ESP-NOW's built-in encryption: a Primary Master Key and per-peer Local
+Master Keys, with `esp_now_peer_info_t::encrypt` set true. That provides both confidentiality
+and sender authentication at the link layer, at the cost of requiring peers to be registered
+in advance and limiting the gateway to 20 encrypted peers. For a two-node system that cost is
+negligible, and a production build would take it.
+
+#### 7.8.4 What is not defended, and why
+
+**ESP-NOW payloads are unencrypted.** Anyone in radio range can read the temperature and
+humidity readings. For this data the confidentiality impact is near zero, but the honest
+framing is that the choice was made for debuggability during development rather than because
+the data was judged unimportant.
+
+**MQTT runs on port 1883 without TLS.** The ThingsBoard access token is transmitted as the
+MQTT username in clear text on every connection. Anyone able to observe traffic between the
+gateway and the broker — on the local network or any intermediate hop — can capture that token
+and then publish arbitrary telemetry to the device, or read it. This is the most serious
+practical weakness in the deployed system. ThingsBoard supports MQTT over TLS on port 8883,
+and the fix is to use it; it was not done here because the classroom configuration specified
+1883.
+
+**RADIUS server certificates are not validated.** The WPA2-Enterprise configuration passes
+`NULL` for the CA bundle (§7.6), so the gateway will authenticate to any access point
+advertising the target SSID. A rogue AP could therefore capture the institutional credentials
+via a PEAP downgrade. Validating the certificate requires shipping the institution's CA
+certificate in the firmware.
+
+**Credentials are compiled into flash as plain text.** They are recoverable from a board over
+USB with a single `esptool read-flash` command. On an institutional network those are
+personal account credentials, so a flashed board should be treated as a device that carries
+its owner's login. Provisioning into NVS at first boot, rather than compiling values in, would
+remove this exposure.
+
+#### 7.8.5 Summary
+
+| Control | Status |
+|---|---|
+| Packet structure and range validation | Implemented |
+| Replay rejection | Implemented |
+| Sender MAC filtering | Implemented (mitigation, not authentication) |
+| Credentials excluded from version control | Implemented |
+| ESP-NOW payload encryption | Not implemented |
+| ESP-NOW sender authentication (PMK/LMK) | Not implemented |
+| MQTT over TLS | Not implemented |
+| RADIUS certificate validation | Not implemented |
+| Secure credential storage | Not implemented |
+
+The system is appropriate for a classroom demonstration on a trusted bench. It is not
+suitable for deployment, and the four unimplemented controls above are the specific work that
+would be required to change that.
 
 ---
 
@@ -686,18 +745,16 @@ few hundred milliwatts within centimetres of its own sensor. The gap narrowed on
 boards reached thermal equilibrium, indicating the effect is a combination of genuine
 self-heating, thermal lag, and DHT11 part-to-part tolerance (±2 °C rated).
 
-**No encryption.** ESP-NOW is configured unencrypted, and MQTT uses port 1883 rather than
-TLS on 8883. The ThingsBoard access token crosses the network in clear text. Acceptable for
-a classroom prototype; unacceptable for deployment.
+**Security.** Set out in full in §7.8. In short: ESP-NOW payloads are unencrypted and senders
+are not cryptographically authenticated, MQTT runs without TLS so the access token crosses the
+network in clear text, RADIUS certificates are not validated, and credentials are compiled
+into flash. The system is suitable for a supervised bench demonstration and not for
+deployment.
 
-**No RADIUS certificate validation.** The enterprise Wi-Fi configuration does not verify the
-authentication server's certificate, leaving it vulnerable to a rogue access point
-advertising the same SSID.
-
-**Credentials compiled into firmware.** Wi-Fi credentials and the cloud access token are
-compiled into the binary as plain text and are recoverable from the board over USB. A
-production design would store them in NVS, provisioned at first boot rather than at compile
-time.
+**Blocking MQTT connection attempts.** `mqtt.connect()` is synchronous (§7.5). An unreachable
+broker can occupy the main loop for seconds at a time, delaying queue draining and sensor
+reads. No overflow was observed in testing, but the queue-overflow counter exists so that it
+would be visible rather than silent.
 
 **Manual channel configuration.** If the gateway roams to an access point on a different
 channel, the ESP-NOW link silently stops working while Wi-Fi and MQTT remain healthy. The
