@@ -73,3 +73,78 @@ static void scanForAccessPoints() {
     Serial.printf("[GATEWAY]   %2d  %4d  %-8s  %s\n",
                   WiFi.channel(i),
                   WiFi.RSSI(i),
+                  WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "open" : "secured",
+                  WiFi.SSID(i).c_str());
+  }
+  WiFi.scanDelete();
+
+  Serial.println("[GATEWAY] Every channel above is a 2.4 GHz channel, because that is");
+  Serial.println("[GATEWAY] the only band this radio has. A missing SSID means 5 GHz only.");
+}
+
+#if TRY_WIFI_CONNECT
+static void previewConnect() {
+  Serial.printf("[GATEWAY] connecting to \"%s\" ...\n", PREVIEW_WIFI_SSID);
+  WiFi.begin(PREVIEW_WIFI_SSID, PREVIEW_WIFI_PASSWORD);
+
+  uint32_t startedMs = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - startedMs < CONNECT_TIMEOUT_MS) {
+    delay(500);
+    Serial.print('.');
+  }
+  Serial.println();
+
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.printf("[GATEWAY] connect failed (status=%d). Check the SSID, the password,\n",
+                  (int)WiFi.status());
+    Serial.println("[GATEWAY] and that the network is 2.4 GHz.");
+    return;
+  }
+
+  uint8_t channel = 0;
+  wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
+  esp_wifi_get_channel(&channel, &secondary);
+
+  Serial.printf("[GATEWAY] connected  ip=%s  rssi=%d dBm\n",
+                WiFi.localIP().toString().c_str(), WiFi.RSSI());
+  Serial.printf("[GATEWAY] active 2.4 GHz channel = %u\n", channel);
+  Serial.println("[GATEWAY] This is a preview only. Use the channel printed by sketch 05.");
+}
+#endif
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);  // let the USB serial port settle so the banner is not lost
+  Serial.println();
+  Serial.println("[GATEWAY] ============================================");
+  Serial.println("[GATEWAY] 03_board2_gateway_info");
+  Serial.println("[GATEWAY] ============================================");
+
+  // Station mode brings the radio up without joining anything. The MAC is
+  // readable from this point on.
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(false, true);  // drop any AP credentials stored in NVS
+  delay(100);
+
+  printStationMac();
+  scanForAccessPoints();
+
+#if TRY_WIFI_CONNECT
+  previewConnect();
+#else
+  Serial.println("[GATEWAY] TRY_WIFI_CONNECT is 0, so no AP association was attempted.");
+#endif
+
+  Serial.println("[GATEWAY] done. Record the station MAC before moving on.");
+}
+
+void loop() {
+  // Everything useful happened in setup(). Reprint the reminder occasionally so
+  // the MAC is still on screen if the Serial Monitor was opened late.
+  static uint32_t lastMs = 0;
+  if (millis() - lastMs < 10000) {
+    return;
+  }
+  lastMs = millis();
+  Serial.println("[GATEWAY] idle. Reset the board to repeat the scan.");
+}
