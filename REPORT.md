@@ -505,3 +505,87 @@ received=18  duplicates=9  invalid=0
 Exactly half of all received packets were rejected, across 164 transmissions. With the flag
 disabled, the duplicate counter froze while the received counter continued climbing —
 confirming the logic discriminates rather than rejecting indiscriminately.
+
+### 8.5 Stale detection
+
+Board 1 was physically disconnected while the gateway continued running:
+
+```
+node1_age_ms=11034   node1_online=true      ← under the 20 s threshold
+node1_age_ms=21034   node1_online=false     ← crossed
+node1_age_ms=61034   node1_online=false
+node1_temperature=28.9   ← last known good value, still published
+```
+
+The boolean flips precisely at the threshold. Simultaneously, `espnow_received_count`
+remained frozen at 104 across all seven publishes, corroborating that nothing was arriving.
+The last known temperature continued to be published throughout, demonstrating the sparse-key
+design described in §7.4.
+
+### 8.6 Recovery and reboot resilience
+
+On reconnection, Board 1 came up with a new `boot_id` and its sequence restarted at 1. The
+gateway accepted the stream immediately:
+
+```
+boot_id=3091285013   seq=44..49   node1_online=yes   duplicates=0   invalid=0
+node_uptime=220025 ms
+```
+
+The capture contains a useful internal consistency check: 220025 ms of sender uptime at one
+packet every 5 s predicts sequence 44, which is exactly what arrived. Two independent
+counters on the sender agree, indicating neither the timer nor the sequence logic has drifted.
+
+### 8.7 Sensor responsiveness
+
+During testing the sensor on Board 1 was warmed by hand and then released. The reading rose
+from 21.4 °C to 28.9 °C with humidity falling from 48 % to 31 %, then relaxed back toward
+ambient at a comparable rate once released. Both directions tracked with similar lag,
+confirming the readings are live rather than cached at any point in the chain.
+
+### 8.8 Cloud dashboard
+
+Four screenshots are included:
+
+1. Time-series chart, both temperature traces on one axis
+2. Time-series chart, both humidity traces
+3. Latest telemetry table, all ten keys with timestamps
+4. Device list showing State = **Active**
+
+The two-temperature chart is the clearest single visualisation of edge aggregation: two
+physically separate sensors, one of which has no network connection of its own, arriving as a
+single cloud stream.
+
+---
+
+## 9. Limitations
+
+**One hop only.** Two radios cannot demonstrate multi-hop forwarding. The `ttl` and
+`hop_count` fields are designed for but unexercised. Any claim of a working mesh would be
+unsupported by the evidence collected.
+
+**Sensor resolution.** The DHT11 quantises to roughly 1 °C, which is why the dashboard traces
+appear as staircases rather than curves. The flat sections are quantisation artefacts, not a
+frozen sensor. A higher-resolution sensor would produce more convincing charts without
+changing anything else about the system.
+
+**Sensor self-heating.** Board 2 consistently read 2–3 °C warmer than Board 1 early in
+testing. Board 2 runs the enterprise Wi-Fi supplicant and an always-on radio, dissipating a
+few hundred milliwatts within centimetres of its own sensor. The gap narrowed once both
+boards reached thermal equilibrium, indicating the effect is a combination of genuine
+self-heating, thermal lag, and DHT11 part-to-part tolerance (±2 °C rated).
+
+**No encryption.** ESP-NOW is configured unencrypted, and MQTT uses port 1883 rather than
+TLS on 8883. The ThingsBoard access token crosses the network in clear text. Acceptable for
+a classroom prototype; unacceptable for deployment.
+
+**No RADIUS certificate validation.** The enterprise Wi-Fi configuration does not verify the
+authentication server's certificate, leaving it vulnerable to a rogue access point
+advertising the same SSID.
+
+**Credentials compiled into firmware.** Wi-Fi credentials and the cloud access token are
+compiled into the binary as plain text and are recoverable from the board over USB. A
+production design would store them in NVS, provisioned at first boot rather than at compile
+time.
+
+**Manual channel configuration.** If the gateway roams to an access point on a different
