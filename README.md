@@ -81,3 +81,85 @@ string `"D4"`. Same for `D5` and `5`.
 Board 1 measures its own local environment and transmits it. Board 2 measures its own local
 environment, receives Board 1's, and publishes both.
 
+Without Board 2's sensor the project would only prove "a radio link works". With it, Board 2
+is doing what a real gateway does: contributing its own data, merging it with data from the
+field, and presenting one coherent view upstream. That merge step is the aggregation the
+project is actually about.
+
+---
+
+## 4. Software substitution: DHT11 instead of BMP280
+
+The original brief specified BMP280 pressure/temperature sensors. **The available hardware is
+DHT11.** This is a deliberate, documented substitution.
+
+Consequences, stated plainly:
+
+- Measured quantities are **temperature (°C) and relative humidity (%)**.
+- **No pressure is measured anywhere in this project.** No altitude either.
+- No BMP280 libraries are installed and no I²C bus is used. The DHT11 is a single-wire
+  bit-banged protocol on one GPIO, not an I²C device.
+- The DHT11 is a low-resolution part: roughly ±2 °C and ±5 % RH, integer-ish steps. It is
+  adequate for demonstrating a data pipeline and inadequate for precision claims.
+- A DHT11 must not be read faster than once per second. This project reads every 2 s.
+
+Everything else in the design — ESP-NOW, addressing, dedup, aggregation, MQTT, the dashboard
+— is unaffected by the sensor choice.
+
+---
+
+## 5. Architecture
+
+```
+   BOARD 1  (Remote Sensor Node, node_id = 1)
+   ┌──────────────────────────────┐
+   │ DHT11 on GPIO4               │
+   │ Wi-Fi station mode, radio up │
+   │ NOT associated with any AP   │
+   │ channel pinned by hand       │
+   └──────────────┬───────────────┘
+                  │  ESP-NOW unicast, 26-byte packet, every 5 s
+                  │  addressed to Board 2's station MAC
+                  ▼
+   BOARD 2  (Root Gateway + Local Sensor, root_id = 0)
+   ┌──────────────────────────────┐
+   │ DHT11 on GPIO5               │
+   │ associated with 2.4 GHz AP   │  <-- the AP decides the channel
+   │ ESP-NOW receiver on that ch. │
+   │ validate -> dedup -> merge   │
+   └──────────────┬───────────────┘
+                  │  MQTT, port 1883, every 10 s
+                  │  topic v1/devices/me/telemetry
+                  ▼
+             ThingsBoard
+```
+
+### The single most important constraint
+
+An ESP32 has **one radio**, so it is on **one channel** at a time. ESP-NOW frames are only
+heard by a receiver sitting on the same channel.
+
+Board 2 must join the access point to reach the cloud, and **the access point dictates Board
+2's channel.** Board 2 cannot choose. So the channel is a value Board 2 *discovers and
+reports*, and Board 1 is pinned to it by hand.
+
+That is the whole reason for the upload order below: Board 2 goes first because it is the one
+that finds out what the channel is.
+
+### Packet format — 26 bytes
+
+| Field | Type | Purpose |
+|---|---|---|
+| `version` | `uint8` | protocol version, `1`. Rejected if it does not match. |
+| `msg_type` | `uint8` | `1` = sensor data. Room for future message types. |
+| `src_id` | `uint8` | `1` = Board 1 |
+| `dst_id` | `uint8` | `0` = root/gateway |
+| `boot_id` | `uint32` | random per power-up. Distinguishes a restart from a replay. |
+| `seq` | `uint32` | monotonic within one boot |
+| `ttl` | `uint8` | `3`. Carried, never decremented — nothing to forward to. |
+| `hop_count` | `uint8` | `0`. Same: mesh-ready, not mesh-exercised. |
+| `temperature_c` | `float` | °C |
+| `humidity_pct` | `float` | % RH |
+| `uptime_ms` | `uint32` | sender's `millis()`, so the receiver can see node liveness |
+
+26 bytes against an ESP-NOW limit of 250. `#pragma pack(1)` removes padding, and a
