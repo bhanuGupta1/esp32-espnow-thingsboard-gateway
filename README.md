@@ -163,3 +163,86 @@ that finds out what the channel is.
 | `uptime_ms` | `uint32` | sender's `millis()`, so the receiver can see node liveness |
 
 26 bytes against an ESP-NOW limit of 250. `#pragma pack(1)` removes padding, and a
+`static_assert(sizeof(mesh_packet_t) == 26)` in **both** sketches guarantees the two copies
+of the struct agree. There is no shared-header mechanism between Arduino sketch folders, so
+the struct is duplicated; the assertion is what stops that duplication from silently rotting
+into "the gateway rejects every packet on length".
+
+No checksum field. 802.11 already CRC-checks every frame it delivers, and the gateway's
+length + version + range checks catch anything structurally wrong.
+
+### Gateway validation
+
+Every arriving frame must pass all of the following or it is discarded and counted as
+invalid:
+
+- length **exactly** `sizeof(mesh_packet_t)` — not "at least"
+- `version == 1`
+- `msg_type == 1`
+- `dst_id == 0`
+- `src_id == 1`
+- neither float is `NaN`
+- `-40 ≤ temperature_c ≤ 80`
+- `0 ≤ humidity_pct ≤ 100`
+
+The bounds are deliberately wider than the DHT11's own rated range so a cold room is not
+mistaken for corruption. They are tuning knobs at the top of sketch 05.
+
+### Duplicate detection
+
+Key: `(src_id, boot_id, seq)`. Strategy: **strict last-sequence-wins** — within one sender
+session, any sequence number at or below the highest already accepted is a duplicate.
+
+That works because ESP-NOW unicast is acknowledged at the link layer and does not reorder over
+a two-radio link, so a low sequence number means a retransmission rather than a late arrival. A
+sliding-window scheme would tolerate reordering, but nothing here reorders. A sequence number
+that jumps *forward* is treated as a gap, not a duplicate: those packets were lost, not
+repeated, so the reading is accepted and the baseline moves up.
+
+`boot_id` is the load-bearing part. When Board 1 restarts, its sequence numbers go back to 1.
+Without `boot_id`, that looks identical to a glitch replaying old packets, and every
+post-restart packet would be rejected forever — the node would simply never come back. With
+it, a changed `boot_id` tells the gateway "new session, rebase".
+
+### Callback discipline
+
+The ESP-NOW receive callback runs on the **Wi-Fi task**, not the Arduino task. It validates,
+copies into a FreeRTOS queue, and returns. It does no MQTT, no sensor reads, no delays, and
+no Serial printing. Blocking that callback starves the Wi-Fi driver, drops the frames queued
+behind the one being handled, and can trip the task watchdog.
+
+Dedup, bookkeeping, logging, and publishing all happen in `loop()`, where blocking is
+harmless. A queue is used rather than a shared struct plus a flag because it gives correct
+cross-task handoff without hand-rolled locking.
+
+All scheduling in sketches 04 and 05 uses `millis()` comparisons. No blocking `delay()` in
+either main loop.
+
+---
+
+## 6. Environment
+
+Arduino IDE projects. Not PlatformIO.
+
+| Setting | Value |
+|---|---|
+| Board | **ESP32 Dev Module** |
+| FQBN (arduino-cli) | `esp32:esp32:esp32` |
+| Core | Arduino-ESP32 **3.3.3** (stable 3.x, built on ESP-IDF 5.5) |
+| Serial Monitor | **115200** |
+
+### Libraries
+
+| Library | Author | Version used |
+|---|---|---|
+| DHT sensor library | Adafruit | 1.4.7 |
+| Adafruit Unified Sensor | Adafruit | 1.1.15 |
+| PubSubClient | Nick O'Leary | 2.8 |
+
+Built-in headers used: `WiFi.h`, `esp_now.h`, `esp_wifi.h`.
+
+Install via **Tools → Manage Libraries…** in the IDE, or on the command line:
+
+```
+arduino-cli lib install "DHT sensor library" "Adafruit Unified Sensor" "PubSubClient"
+```
