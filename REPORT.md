@@ -279,19 +279,34 @@ change if the network grew a second hop. They are never decremented, because in 
 root/node topology there is nothing to forward to. Including them is a design decision about
 future-proofing, not a claim of implemented functionality.
 
-**No checksum field.** 802.11 already CRC-checks every frame it delivers, so a corrupted
-frame is dropped by the radio before the application sees it. The gateway's length, version
-and range checks catch anything structurally wrong that survives. Adding an application-layer
-checksum would duplicate work already done in hardware.
+**No checksum field.** 802.11 already CRC-checks every frame it delivers, so a frame
+corrupted in transit is dropped by the radio before the application sees it. An
+application-layer checksum would duplicate error detection already performed in hardware.
+
+It is worth being precise about what this does *not* cover. A checksum detects accidental
+corruption; it provides no authentication. A packet that is deliberately constructed with a
+valid checksum, a plausible temperature and a well-formed header would pass every check the
+gateway makes. Integrity against noise and authenticity against a hostile sender are separate
+problems, and only the first is addressed here. Section 7.8 covers what the gateway does about
+the second.
 
 ### 5.3 The `static_assert`
 
-The struct is duplicated verbatim in both sketches. Arduino sketch folders are separate
-compilation units with no shared-header mechanism, so there is no way to include it from one
-place. The assertion exists because a silent layout difference between the two copies would
-present at runtime as *"the gateway rejects every single packet on length"* — a failure that
-looks like a radio problem and is unpleasant to diagnose. The assertion converts it into a
-compile error instead. Both sketches compiling is proof that the two definitions agree.
+The struct is duplicated in both sketches, and the assertion in each pins `sizeof` to 26
+bytes. A silent size difference between the two copies would otherwise present at runtime as
+*"the gateway rejects every single packet on length"* — a failure that looks like a radio
+problem and is unpleasant to diagnose. The assertion converts it into a compile error.
+
+The assertion is a useful guard but not a proof of agreement, and the distinction matters.
+It constrains the total size only: two fields of the same width could be reordered, or a
+`uint32_t` swapped for a `float`, and both assertions would still pass while the two boards
+silently disagreed about what the bytes mean. That failure is worse than a length mismatch
+because nothing rejects it — the gateway would decode a plausible-looking wrong value.
+
+A stronger version would add `offsetof` assertions per field, or share one header through an
+Arduino library so that only a single definition exists. The latter is possible; the
+convenience of keeping each sketch self-contained for a classroom build was chosen over it,
+which is a trade rather than a necessity.
 
 ### 5.4 Gateway validation
 
@@ -431,8 +446,23 @@ gapped, without ever misrepresenting stale data as current.
 
 All timing in the final sketches uses `millis()` comparison rather than blocking `delay()`.
 Board 1 transmits every 5 s; Board 2 reads its local sensor every 2 s and publishes every
-10 s. Wi-Fi and MQTT reconnection are both non-blocking retry loops — a blocking wait would
-stall packet processing and local sensing for as long as the network stayed down.
+10 s. Reconnection is *rate-limited* rather than blocking-free: instead of spinning in a
+`while (!connected)` loop, each attempt is gated behind a 5 s timer so `loop()` keeps running
+between tries.
+
+One honest qualification. `mqtt.connect()` is itself a synchronous call — it performs a DNS
+lookup and a TCP handshake and does not return until one of those succeeds or times out. If
+the broker is unreachable, that single call can occupy the Arduino task for several seconds,
+during which packets are not drained from the queue and the local sensor is not read. Because
+the retry timestamp is taken *before* the attempt, an attempt lasting longer than the retry
+interval makes the next one immediately eligible, so a persistently unreachable broker can
+leave the device spending most of its time inside connection attempts.
+
+In practice the eight-entry receive queue absorbs the 5 s packet cadence comfortably and no
+overflow was observed in testing, but the queue-overflow counter exists precisely so that this
+would be visible rather than silent if it happened. A production design would use an
+asynchronous MQTT client or a bounded connection timeout, and would schedule the next attempt
+from the completion of the last one with exponential backoff.
 
 ### 7.6 Wi-Fi: WPA2-Enterprise
 
