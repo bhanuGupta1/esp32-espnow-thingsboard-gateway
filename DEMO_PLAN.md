@@ -138,3 +138,73 @@ Name your own limitations before anyone asks. Pick three:
 - One hop only — cannot demonstrate multi-hop with two radios
 - Unencrypted ESP-NOW, plain MQTT on 1883, token crosses the network in clear text
 - Credentials compiled into firmware, recoverable over USB
+
+> "Next steps would be a third node to actually exercise the TTL field, encrypted ESP-NOW,
+> TLS MQTT on 8883, and credentials provisioned into NVS at first boot rather than compiled in."
+
+---
+
+## Q&A — 5 minutes
+
+Prepare these. The marking scheme rewards "confident, well-informed responses", and these are
+the questions the design invites.
+
+**"Why ESP-NOW instead of Wi-Fi or Bluetooth?"**
+No association, no DHCP, no IP stack. A node can send a reading and go back to sleep in
+milliseconds rather than the seconds a Wi-Fi association takes. Lower power, lower latency,
+and it works with no access point at all. The trade is no routing and no internet.
+
+**"Why does the node not connect to Wi-Fi?"**
+One radio, one channel. If it associated it would negotiate its own channel and the two boards
+could drift apart whenever the router moved either of them. Station mode without association
+gives a working radio and manual channel control.
+
+**"How do you know packets actually arrive?"**
+ESP-NOW unicast is acknowledged at the 802.11 MAC layer. The send callback reports that ack.
+Had we only checked `esp_now_send()`'s return value we would be reporting "queued", not
+"delivered" — a distinction that would have hidden every failure.
+
+**"What happens if two packets arrive out of order?"**
+They do not, over an acknowledged two-radio link. We chose strict last-sequence-wins
+deliberately. A forward jump is treated as a gap, not a duplicate — a receiver that demanded
+contiguous sequence numbers would deadlock after the first lost packet.
+
+**"Is it secure?"** — *expect this one; Security is 25 marks*
+Honestly: not for deployment. ESP-NOW is unencrypted, so anyone with an SDR in range can read
+the readings and could inject packets that pass validation. MQTT is on 1883, so the access
+token crosses in clear text. Credentials are compiled into flash and recoverable over USB.
+What *is* in place: strict packet validation (length, version, type, addressing, range checks),
+and deduplication that rejects replayed packets. Production would need ESP-NOW PMK/LMK
+encryption, TLS on 8883, and NVS-provisioned credentials.
+
+**"Why DHT11 and not the BMP280 in the brief?"**
+Documented substitution — that hardware was not available. We measure temperature and
+humidity, not pressure. It cost us I²C experience and chart resolution, but gained a
+demonstrable variable: indoor pressure would be a flat line for hours, humidity responds to a
+hand in seconds.
+
+**"What was hardest?"**
+The eduroam authentication. `status=6` is returned identically for a wrong realm, a wrong
+password, and an out-of-range AP — no diagnostic distinguishes them. It turned out
+`@student.<institution>` is a valid email domain but not a registered RADIUS realm;
+`@<institution>` worked. Found by controlled experiment, not by reasoning.
+
+**"How would you scale this to 50 nodes?"**
+The dedup state is a single slot — it would become an array indexed by `src_id`. The packet
+format already carries addressing and TTL so it would not have to change. The real limits
+would be ESP-NOW's peer table (20 encrypted peers) and channel contention.
+
+---
+
+## If something breaks
+
+**No telemetry.** Check the gateway serial first. Wi-Fi down, MQTT down, or no packets
+arriving are three different failures with three different log lines. Say which one it is out
+loud — diagnosing confidently in front of the room reads better than a demo that never fails.
+
+**Node offline.** Almost always the channel. Show the boot banner, explain the constraint, and
+point at the saved evidence logs instead. **This is why you have captured logs** — the story
+survives a hardware failure.
+
+**Nothing works at all.** Fall back entirely to `evidence/` and the dashboard screenshots. The
+work is documented; the demo is a presentation of it, not the only proof it exists.
