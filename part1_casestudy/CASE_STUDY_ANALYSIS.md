@@ -598,3 +598,89 @@ directly, and what did not? ]*
 Candidates from this project, if they match your experience: that an ESP32's single radio
 makes the operating channel a discovered value rather than a chosen one; that eduroam routes
 authentication by RADIUS realm rather than email domain; that replay protection keyed on a
+counter can be turned into a denial of service. ]*
+
+### 8.3 Concepts I found most challenging
+
+*[ AUTHENTICITY — your own words. Be specific and honest. What actually took the longest, and
+why? What did you get wrong first? ]*
+
+### 8.4 Real-world parallels
+
+*[ AUTHENTICITY — your own words. Where have you seen comparable architecture in industry,
+in previous study, or in employment? ]*
+
+### 8.5 Insights from my own background
+
+*[ AUTHENTICITY — your own words. What perspective do you bring that another student on this
+course would not? ]*
+
+---
+
+## Appendix A — Technical specifications
+
+| Item | Specification |
+|---|---|
+| Microcontroller | ESP32-D0WD-V3 rev 3.1, dual-core Xtensa LX6 @ 240 MHz |
+| Memory | 520 KB SRAM, 4 MB flash |
+| Radio | 2.4 GHz 802.11 b/g/n, single radio, Bluetooth 4.2 |
+| Sensor | DHT11: 0–50 °C ±2 °C, 20–90 % RH ±5 %, 1 Hz maximum sample rate |
+| Node sensor pin | GPIO4 |
+| Gateway sensor pin | GPIO5 |
+| Local protocol | ESP-NOW, unicast, unencrypted, 26-byte payload |
+| Transmission interval | 5 s |
+| Cloud protocol | MQTT 3.1.1, QoS 0, port 1883 |
+| Publication interval | 10 s |
+| Liveness threshold | 20 s |
+| Cloud platform | ThingsBoard Community Edition (PaaS) |
+| Toolchain | Arduino IDE 2, arduino-cli 1.3.1, arduino-esp32 core 3.3.3 (ESP-IDF 5.5) |
+| Libraries | DHT sensor library 1.4.7, Adafruit Unified Sensor 1.1.15, PubSubClient 2.8 |
+
+### Packet structure
+
+| Offset | Field | Type | Purpose |
+|---|---|---|---|
+| 0 | `version` | `uint8` | Protocol version |
+| 1 | `msg_type` | `uint8` | Message discriminator |
+| 2 | `src_id` | `uint8` | Source node identifier |
+| 3 | `dst_id` | `uint8` | Destination identifier |
+| 4 | `boot_id` | `uint32` | Random per-boot session identifier |
+| 8 | `seq` | `uint32` | Sequence number within session |
+| 12 | `ttl` | `uint8` | Time to live (carried, not decremented) |
+| 13 | `hop_count` | `uint8` | Hop count (carried, not incremented) |
+| 14 | `temperature_c` | `float` | Temperature, degrees Celsius |
+| 18 | `humidity_pct` | `float` | Relative humidity, per cent |
+| 22 | `uptime_ms` | `uint32` | Sender uptime in milliseconds |
+
+Total 26 bytes with `#pragma pack(1)`.
+
+### Telemetry keys
+
+`gateway_temperature`, `gateway_humidity`, `gateway_sensor_ok`, `node1_temperature`,
+`node1_humidity`, `node1_sequence`, `node1_age_ms`, `node1_online`, `duplicate_count`,
+`espnow_received_count`
+
+---
+
+## Appendix B — Implementation notes
+
+1. **Install the toolchain.** Arduino IDE 2 with the `esp32:esp32` core at version 3.3.x.
+   Install the DHT sensor library, Adafruit Unified Sensor and PubSubClient.
+2. **Verify each sensor independently** before introducing any wireless code. Sketches 01 and
+   02 read one DHT11 each and print at two-second intervals.
+3. **Obtain the gateway's station MAC address.** Sketch 03 prints it in a form that can be
+   pasted directly into the node's configuration, and scans for visible 2.4 GHz access points.
+4. **Create the cloud device.** Register a device in ThingsBoard and copy its access token.
+   Populate `secrets.h` from `secrets.example.h`.
+5. **Flash the gateway first.** It reports the channel the access point assigned. This value
+   is not knowable in advance.
+6. **Configure and flash the node** with the gateway's MAC address and the reported channel.
+   The node verifies the channel took effect by reading it back.
+7. **Power both boards.** Confirm packet arrival, duplicate rejection, and telemetry reaching
+   the cloud.
+
+> A note on the ESP-NOW callback signatures: ESP-IDF 5.5 changed both to take
+> `esp_now_send_info_t` and `esp_now_recv_info_t` structures. Widely published examples use
+> the earlier form taking a bare MAC pointer and will not compile against arduino-esp32 3.3.x.
+> Reading the installed `esp_now.h` before writing the callbacks is faster than debugging the
+> resulting template error.
