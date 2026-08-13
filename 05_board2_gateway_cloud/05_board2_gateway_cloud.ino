@@ -629,9 +629,35 @@ static bool appendf(char *buf, size_t bufLen, int &n, const char *fmt, ...) {
   return true;
 }
 
+// Age since the last valid packet, and whether the node counts as online.
+//
+// The latch matters. millis() wraps every ~49.7 days, so a node that has been
+// absent for that long would see its computed age wrap back through zero and
+// briefly report itself online again despite nothing having arrived. Once the
+// stale threshold is crossed the state is latched and only a genuine reception
+// clears it, which makes the flag monotonic in the way a reader expects.
+static void node1Liveness(uint32_t &ageMs, bool &online) {
+  if (!node1HaveEver) {
+    ageMs  = 0;
+    online = false;
+    return;
+  }
+  ageMs = millis() - node1LastRxMs;
+  if (ageMs >= NODE_STALE_TIMEOUT_MS) {
+    node1StaleLatched = true;
+  }
+  online = !node1StaleLatched;
+  if (node1StaleLatched && ageMs < NODE_STALE_TIMEOUT_MS) {
+    // Age wrapped while still stale. Report the threshold rather than a
+    // misleadingly small number.
+    ageMs = NODE_STALE_TIMEOUT_MS;
+  }
+}
+
 static int buildPayload(char *buf, size_t bufLen) {
-  uint32_t ageMs  = node1HaveEver ? (millis() - node1LastRxMs) : 0;
-  bool     online = node1HaveEver && (ageMs < NODE_STALE_TIMEOUT_MS);
+  uint32_t ageMs = 0;
+  bool     online = false;
+  node1Liveness(ageMs, online);
 
   int  n  = 0;
   bool ok = true;
@@ -682,17 +708,19 @@ static void publishTelemetry() {
     return;
   }
 
-  uint32_t ageMs  = node1HaveEver ? (millis() - node1LastRxMs) : 0;
-  bool     online = node1HaveEver && (ageMs < NODE_STALE_TIMEOUT_MS);
+  uint32_t ageMs = 0;
+  bool     online = false;
+  node1Liveness(ageMs, online);
 
   Serial.printf("[GATEWAY] local_ok=%s  node1_online=%s  node1_age=%lu ms  "
-                "received=%lu  duplicates=%lu  invalid=%lu\n",
+                "received=%lu  duplicates=%lu  invalid=%lu  wrong_sender=%lu\n",
                 localOk ? "yes" : "no",
                 online ? "yes" : "no",
                 (unsigned long)ageMs,
                 (unsigned long)espnowReceivedCount,
                 (unsigned long)duplicateCount,
-                (unsigned long)rxInvalidCount);
+                (unsigned long)rxInvalidCount.load(),
+                (unsigned long)rxUnknownSenderCount.load());
 
   if (!mqtt.connected()) {
     Serial.printf("[GATEWAY] MQTT offline, payload not sent: %s\n", payload);
@@ -750,9 +778,13 @@ void loop() {
   readLocalSensor();
   publishTelemetry();
 
-  if (rxQueueFullCount > 0) {
+  // exchange() reads and clears in one indivisible step. Reading, printing and
+  // then assigning zero would let an increment from the Wi-Fi task land in the
+  // gap and be silently discarded, under-reporting the very overflow this
+  // warning exists to surface.
+  uint32_t overflowed = rxQueueFullCount.exchange(0);
+  if (overflowed > 0) {
     Serial.printf("[GATEWAY] WARNING receive queue overflowed %lu time(s)\n",
-                  (unsigned long)rxQueueFullCount);
-    rxQueueFullCount = 0;
+                  (unsigned long)overflowed);
   }
 }
