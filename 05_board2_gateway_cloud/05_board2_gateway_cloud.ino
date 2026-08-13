@@ -439,3 +439,92 @@ static void ensureWifi() {
       wasWifiUp = true;
       uint8_t nowChannel = currentChannel();
       Serial.println("[GATEWAY] Wi-Fi reconnected");
+
+      // A reconnect can land on a different channel, for example after the
+      // router does an automatic channel selection. Wi-Fi and MQTT then look
+      // perfectly healthy while ESP-NOW silently stops working, so it is worth
+      // saying so out loud.
+      if (nowChannel != espnowChannel) {
+        Serial.printf("[GATEWAY] WARNING channel changed %u -> %u\n",
+                      espnowChannel, nowChannel);
+        Serial.printf("[GATEWAY] ESP-NOW is now deaf to Board 1. Set ESPNOW_CHANNEL = %u\n",
+                      nowChannel);
+        Serial.println("[GATEWAY] in sketch 04 and re-upload it to Board 1.");
+        espnowChannel = nowChannel;
+      }
+      reportWifi();
+    }
+    return;
+  }
+
+  if (wasWifiUp) {
+    wasWifiUp = false;
+    Serial.println("[GATEWAY] Wi-Fi connection lost");
+  }
+
+  if (millis() - lastWifiTryMs < WIFI_RETRY_MS) {
+    return;
+  }
+  lastWifiTryMs = millis();
+
+  // Non-blocking retry. A blocking wait here would stall packet processing and
+  // the local sensor for as long as the network stayed down.
+  Serial.println("[GATEWAY] Wi-Fi down, attempting reconnect");
+  WiFi.reconnect();
+}
+
+// ===========================================================================
+// MQTT
+// ===========================================================================
+
+static void buildMqttClientId() {
+  uint8_t mac[6] = {0};
+  esp_wifi_get_mac(WIFI_IF_STA, mac);
+  snprintf(mqttClientId, sizeof(mqttClientId), "p1gw-%02X%02X%02X%02X%02X%02X",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+static void setupMqtt() {
+  buildMqttClientId();
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setKeepAlive(30);
+
+  // PubSubClient's default buffer is 256 bytes and it silently refuses to send
+  // anything larger: publish() just returns false and nothing reaches the
+  // broker. The combined payload is around 300 bytes, so this is required, not
+  // defensive.
+  if (!mqtt.setBufferSize(512)) {
+    Serial.println("[GATEWAY] WARNING setBufferSize(512) failed, telemetry may be dropped");
+  }
+
+  Serial.printf("[GATEWAY] MQTT target %s:%u topic %s client_id %s\n",
+                MQTT_HOST, MQTT_PORT, MQTT_TOPIC, mqttClientId);
+}
+
+static void ensureMqtt() {
+  if (WiFi.status() != WL_CONNECTED) {
+    return;  // nothing to do until the network is back
+  }
+  if (mqtt.connected()) {
+    return;
+  }
+  if (millis() - lastMqttTryMs < MQTT_RETRY_MS) {
+    return;
+  }
+  lastMqttTryMs = millis();
+
+  Serial.printf("[GATEWAY] MQTT connecting to %s:%u ...\n", MQTT_HOST, MQTT_PORT);
+
+  // ThingsBoard authentication: device access token as the username, empty
+  // password. There is no separate device identity beyond the token.
+  if (mqtt.connect(mqttClientId, THINGSBOARD_ACCESS_TOKEN, "")) {
+    Serial.println("[GATEWAY] MQTT connected");
+    return;
+  }
+
+  Serial.printf("[GATEWAY] MQTT connect FAILED, state=%d\n", mqtt.state());
+  Serial.println("[GATEWAY] state -2 = TCP refused (host or port wrong, or firewall)");
+  Serial.println("[GATEWAY] state  4 = bad credentials (check the access token)");
+  Serial.println("[GATEWAY] state  5 = not authorised (token not accepted by the device)");
+}
+
