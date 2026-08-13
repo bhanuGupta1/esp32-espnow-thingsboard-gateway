@@ -84,3 +84,89 @@ board.
 
 The deployment uses **Platform as a Service**. ThingsBoard supplies device management,
 time-series persistence, a rule engine and a dashboard framework as a managed service; no
+virtual machines, container orchestration or database instances are provisioned by the
+developer. Measured against the NIST definition of cloud computing (Mell & Grance, 2011), the
+service exhibits on-demand self-service through the device registry, broad network access via
+MQTT and HTTP endpoints, resource pooling across tenants, and measured service through
+per-device quotas.
+
+The alternative models are worth stating to justify the choice. **Infrastructure as a Service**
+— provisioning a virtual machine and installing Mosquitto, InfluxDB and Grafana — would offer
+greater control over data residency and retention, at the cost of operating system patching,
+broker configuration and backup management. For a two-device prototype this is disproportionate.
+**Software as a Service** offerings such as Blynk or Arduino IoT Cloud would reduce integration
+work further but constrain the telemetry schema and the rule logic. PaaS occupies the useful
+middle position: the schema is unconstrained, the rule engine is programmable, and none of the
+underlying infrastructure is the developer's responsibility.
+
+A significant architectural consequence of PaaS is **tenant isolation**. Devices authenticate
+into a tenant boundary, and telemetry from one tenant is not visible to another. The security
+of that boundary rests entirely on the confidentiality of the device access token — which, as
+§2.4 discusses, this implementation does not protect adequately.
+
+### 2.2 Data flow architecture
+
+![Data flow pipeline](figures/fig2_dataflow.png)
+
+**Figure 2** — Data flow pipeline, showing where data is discarded and for what reason.
+
+The pipeline has six stages.
+
+**Acquisition.** Each DHT11 is sampled over a single-wire bit-banged protocol. The device
+requires a minimum interval of one second between reads; the implementation uses two seconds
+locally and five seconds on the transmitting node.
+
+**Encoding.** Readings are packed into a 26-byte structure containing a protocol version,
+message type, source and destination identifiers, a random per-boot session identifier, a
+sequence number, time-to-live and hop-count fields, two IEEE-754 single-precision floats, and
+the sender's uptime. `#pragma pack(1)` suppresses compiler padding so the layout is
+deterministic across both boards.
+
+**Transmission.** ESP-NOW carries the frame as a unicast to the gateway's station MAC address.
+The protocol operates directly above the 802.11 MAC layer with no IP stack, no DHCP and no
+broker, and provides link-layer acknowledgement — the sender learns whether the frame was
+received, not merely whether it was queued.
+
+**Validation.** The gateway checks the source MAC against the expected node address, then
+verifies exact frame length, protocol version, message type, addressing fields, numeric
+finiteness and plausible sensor ranges. Failures are counted and discarded rather than
+silently dropped, so a sustained attack or a protocol mismatch becomes visible in the counters
+rather than presenting as inexplicable data.
+
+**Deduplication.** Accepted frames are tested against the tuple (source, boot identifier,
+sequence). Anything not newer than the highest sequence already accepted within the current
+session is rejected as a duplicate.
+
+**Aggregation and publication.** Local and remote readings are merged into a single JSON
+document and published to `v1/devices/me/telemetry` every ten seconds.
+
+The architecturally interesting property is where data is *discarded*. Invalid and duplicate
+frames never leave the gateway, and readings are held locally between publishes. Two frames
+every five seconds become one publish every ten — a reduction in both message count and total
+bytes reaching the cloud, achieved by processing at the edge.
+
+### 2.3 Protocol standards
+
+Two protocols operate in the system, selected for different constraints.
+
+**ESP-NOW** is a proprietary Espressif protocol built on the 802.11 vendor-specific action
+frame (Espressif Systems, 2024). Frames carry up to 250 bytes of payload. Because there is no
+association, no DHCP lease and no connection state, a node can wake, transmit and sleep in a
+few milliseconds, against the seconds required for Wi-Fi association and DHCP. For
+battery-powered sensing this difference is decisive. The costs are equally clear: no routing,
+no internet reachability, and a peer table limited to twenty encrypted peers.
+
+**MQTT** carries telemetry to the cloud. It is a publish-subscribe protocol over TCP,
+standardised by OASIS (Banks et al., 2019), designed for constrained devices and unreliable
+networks. Its header overhead of two bytes for small messages compares favourably with HTTP,
+and comparative studies consistently find lower bandwidth consumption and latency than
+request-response alternatives under equivalent conditions (Naik, 2017; Yassein et al., 2017).
+The implementation uses QoS 0, which is appropriate here: telemetry is periodic and a lost
+sample is superseded within ten seconds, so the additional round trips of QoS 1 would buy
+little.
+
+The protocol boundary at the gateway is the architectural point of interest. The gateway is
+the only component that speaks both, and it is therefore the only component requiring
+credentials for either network.
+
+### 2.4 Security framework
