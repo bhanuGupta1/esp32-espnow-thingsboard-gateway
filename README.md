@@ -576,3 +576,85 @@ with their own account against a RADIUS server using 802.1X. Set `WIFI_USE_ENTER
 in `secrets.h` and fill in the three EAP values; sketch 05 then calls the PEAP form of
 `WiFi.begin()` instead of the pre-shared-key form.
 
+This works because the installed core has `CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=y`. It costs
+about 97 KB of flash — the gateway sketch goes from roughly 69% to 77% full.
+
+If it will not authenticate:
+
+- **Identity vs username.** The identity is the *outer* identity, sent in the clear during the
+  handshake. Some institutions require an anonymous outer identity such as
+  `anonymous@example.ac.nz`; others want the same string as the username. If unsure, set both
+  to your full `user@institution` login.
+- **Domain suffix.** Many deployments reject a bare username and require the full
+  `user@institution.ac.nz` form.
+- **Server certificate validation.** This sketch passes `NULL` for the CA bundle, so it does
+  not verify the RADIUS server. Networks configured to require client-side validation will
+  refuse the connection, and there is no way around that without loading the institution's CA
+  certificate into the sketch.
+
+Two warnings worth taking seriously:
+
+1. **The credentials are stored in flash as plain text.** Anyone with physical access to the
+   board's USB port can recover them with one `esptool read-flash` command. On eduroam those
+   are usually your full institutional account — the same login as your email. Treat a flashed
+   board as a device that carries your password, and re-flash something harmless before
+   lending it out.
+2. **Campus firewalls commonly block outbound port 1883.** Authentication can succeed
+   perfectly and MQTT still fail with `state=-2`. If that happens the network is the problem,
+   not the sketch. A phone hotspot is the usual workaround and needs only
+   `WIFI_USE_ENTERPRISE 0` plus an SSID and password.
+
+### Board 1 says `send to ... : FAILED (no ack)`
+
+In order of likelihood:
+
+1. **`GATEWAY_MAC` is wrong or still the placeholder.** Sketch 04 prints a loud warning at
+   boot if it is still `AA:AA:AA:AA:AA:AA`. Re-run sketch 03 and copy the paste-ready line.
+2. **Channel mismatch.** Board 1's `channel requested=N actual=N` must equal the
+   `ACTIVE 2.4 GHz CHANNEL` that sketch 05 printed. Re-check both numbers.
+3. **You used Board 2's soft-AP MAC instead of its station MAC.** They differ by one bit.
+   Sketch 03 prints the station MAC specifically.
+4. Board 2 is powered off, or still running a different sketch.
+
+### Sends report OK but the gateway logs nothing
+
+Almost always the channel. `OK` means Board 2's MAC layer acknowledged the frame, so the two
+radios *are* on the same channel and the MAC is right — but if the gateway prints no `rx`
+line, check `invalid=` in the gateway's status line. A non-zero `invalid` count means frames
+are arriving and failing validation, which points at a packet-struct mismatch between the two
+sketches. Both should print `packet size = 26 bytes` at boot.
+
+### Gateway received count stalls or misses packets
+
+Confirm sketch 05 still calls `WiFi.setSleep(false)`. With power save on, a connected station
+parks its radio between access point beacons and simply does not hear ESP-NOW frames during
+those windows. The symptom is intermittent loss that looks like poor range.
+
+### `node1_online` never goes true
+
+Board 1 is not reaching Board 2 at all. Work through the `FAILED (no ack)` list above.
+
+### MQTT connect fails
+
+Sketch 05 prints `state=`:
+
+| state | Meaning |
+|---|---|
+| `-4` | connection timeout |
+| `-2` | TCP connect failed — wrong host, wrong port, or a firewall blocking 1883 |
+| `4` | bad credentials — check the access token |
+| `5` | not authorised — token not accepted for that device |
+
+On a school or corporate network, outbound port 1883 is often blocked. Test from a phone
+hotspot to isolate that.
+
+### Telemetry publishes but nothing shows in ThingsBoard
+
+- Confirm the token in `secrets.h` matches the device you are looking at.
+- Check the serial log actually says `MQTT published`, not `MQTT publish FAILED` or
+  `MQTT offline, payload not sent`.
+- Look at **Latest telemetry** on the device page, not the dashboard — an empty dashboard
+  with populated latest-telemetry means the widget is misconfigured, not the device.
+
+### Wi-Fi reconnected but ESP-NOW stopped working
+
