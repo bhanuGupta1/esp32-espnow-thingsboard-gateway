@@ -490,6 +490,65 @@ Two observations. First, adding `WiFi.h` costs roughly 600 KB — the radio stac
 the network event loop dominate the binary far more than application logic does. Second,
 enabling WPA2-Enterprise costs a further ~97 KB for the PEAP/TLS supplicant.
 
+### 7.8 Security
+
+This section sets out what the system defends against, what it does not, and why. The
+distinction matters: a prototype that is honest about its exposure is more useful than one
+that claims a security posture it does not have.
+
+#### 7.8.1 Threat model
+
+Four attackers are worth considering for a system of this shape.
+
+| Attacker | Capability | Addressed? |
+|---|---|---|
+| Passive radio eavesdropper | Reads ESP-NOW frames within ~50 m using an SDR or a spare ESP32 | **No** |
+| Active radio injector | Transmits forged ESP-NOW frames at the gateway | **Partially** |
+| Network observer on the LAN | Reads unencrypted MQTT on port 1883 | **No** |
+| Attacker with physical access | Reads firmware over USB | **No** |
+
+The first and third are confidentiality problems; the second is an integrity and availability
+problem, and it is the one with the most interesting consequences.
+
+#### 7.8.2 What is defended
+
+**Input validation.** Every arriving frame is checked for exact length, protocol version,
+message type, destination ID, source ID, finiteness, and plausible sensor ranges (§5.4).
+Anything failing is discarded and counted rather than silently dropped, so a sustained attack
+would show up as a rising `invalid` counter in the gateway log rather than as inexplicable
+data.
+
+**Replay rejection.** The `(src_id, boot_id, seq)` deduplication described in §6 rejects any
+packet whose sequence number is not newer than the highest already accepted in the current
+session. A captured packet replayed later is discarded and counted. This was not designed as
+a security control — it exists to handle retransmissions — but it is one, and it is worth
+naming as such.
+
+**Sender address filtering.** The gateway compares the source MAC reported by the radio
+driver against Board 1's known address, and discards non-matching frames before examining
+their contents. This closes an attack that the design otherwise permits, described next.
+
+**Credential separation.** Wi-Fi and cloud credentials live in `secrets.h`, which is excluded
+from version control by `.gitignore`; `secrets.example.h` carries placeholders only. The
+repository is private, and the published archive was scanned for credential strings before
+distribution.
+
+#### 7.8.3 The sender-authentication problem
+
+This is worth setting out in full, because it is the most instructive weakness in the design.
+
+The gateway deliberately registers no ESP-NOW peers and uses no encryption, because that is
+what allows it to accept frames without a prior handshake. The consequence is that the
+`src_id` field inside the packet is *a claim by the sender, not evidence of identity*. Any
+ESP-NOW device in radio range could transmit a well-formed 26-byte packet asserting
+`src_id = 1`, and every validation check listed above would pass.
+
+The damaging case is not a wrong temperature on the dashboard. An injected packet carrying a
+very high sequence number under the currently live `boot_id` would advance the deduplication
+baseline, after which **every genuine packet from Board 1 is rejected as a duplicate** until
+that board reboots and picks a new `boot_id`. A single forged frame could silence the real
+node indefinitely. That is a denial-of-service achieved through the integrity mechanism
+
 ---
 
 ## 8. Testing and results
