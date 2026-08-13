@@ -589,3 +589,88 @@ production design would store them in NVS, provisioned at first boot rather than
 time.
 
 **Manual channel configuration.** If the gateway roams to an access point on a different
+channel, the ESP-NOW link silently stops working while Wi-Fi and MQTT remain healthy. The
+gateway detects and warns about this, but recovery requires manually editing and re-uploading
+Board 1's firmware. On the institutional network used for testing, access points were visible
+on channels 1, 6 and 11, making this a realistic failure mode rather than a theoretical one.
+
+**Single remote node.** The deduplication state is a single slot rather than an array indexed
+by `src_id`. Supporting additional nodes would require that change, though it is a small one.
+
+---
+
+## 10. Findings
+
+Three results measured during development rather than assumed.
+
+**Outbound MQTT on port 1883 is permitted on the institutional network.** This was in doubt,
+since campus networks commonly block non-web outbound ports. It was resolved by reading the
+MQTT return code precisely: the observed failure was `state=5` (not authorised), which is a
+reply *from the broker*, whereas `state=-2` would indicate the TCP connection never opened. A
+reply proves the packets completed a round trip through the firewall. The failure was
+therefore an authentication problem — a placeholder access token — not a connectivity one.
+Distinguishing these two codes turned an ambiguous failure into a precise diagnosis.
+
+**WPA2-Enterprise costs approximately 97 KB of flash.** The gateway sketch grew from 69 % to
+77 % of the available partition when PEAP was enabled (915 KB → 1012 KB). Enterprise
+authentication is not free, and on a smaller partition scheme this could be a genuine
+constraint.
+
+**eduroam authenticates by RADIUS realm, not by email domain.** Authentication failed with
+the identity `user@student.<institution>` and succeeded with `user@<institution>`. eduroam
+routes authentication requests to a RADIUS server based on the domain following the `@`; an
+address that is valid for email is not necessarily a registered authentication realm. The
+failure mode is silent — the connection simply times out with no diagnostic distinguishing it
+from a wrong password.
+
+---
+
+## 11. Conclusion
+
+The system meets all eleven acceptance criteria, with captured evidence for each. Two ESP32
+boards, sharing no wired connection, deliver two independent sensor readings into a single
+cloud telemetry stream, with duplicate rejection, liveness detection, and correct recovery
+from restarts of either board.
+
+The scope claim made in §1 is supported by the evidence and no further: this is a two-node
+ESP-NOW prototype with a mesh-ready packet design. Multi-hop forwarding is designed for in
+the packet format but is not demonstrated, and cannot be with two radios.
+
+**Further work,** in rough order of value:
+
+1. **A third node**, to actually exercise `ttl` and `hop_count` and turn the mesh-ready
+   design into a demonstrated one.
+2. **Encrypted ESP-NOW** and **TLS MQTT on port 8883**, closing the two plaintext paths.
+3. **Credentials in NVS**, provisioned at first boot rather than compiled in.
+4. **Automatic channel recovery** — the gateway could publish its current channel, and nodes
+   could scan for the gateway rather than being hard-coded to one channel.
+5. **A higher-resolution sensor** (SHT31, BME280) to remove the quantisation artefacts.
+
+### 11.1 Reflection
+
+**The hardest part was not the code — it was the network authentication.**
+
+Connecting the gateway to the institutional eduroam network consumed more time than the
+ESP-NOW protocol, the deduplication logic and the MQTT integration combined. The reason is
+that its failure mode carries no diagnostic information. Authentication with the identity
+`user@student.<institution>` failed with `WiFi.status() == 6` (`WL_DISCONNECTED`), which is
+exactly the same status returned by a wrong password, a wrong SSID, or an out-of-range access
+point. There is no error code distinguishing "this realm does not exist" from "these
+credentials are wrong."
+
+The resolution was to try the shorter realm `user@<institution>`, which connected within six
+seconds. The underlying cause is that eduroam routes authentication requests to a RADIUS
+server based on the domain following the `@`, and an address that is valid for *email* is not
+necessarily a registered *authentication realm*. Most users never encounter this because their
+device's Wi-Fi profile was configured for them by IT.
+
+Two lessons follow. First, when a system offers no diagnostic, the fastest path is a
+controlled experiment rather than more analysis — changing one variable and re-testing found
+the answer in two upload cycles, where reasoning about it could have taken far longer. Second,
+enterprise network authentication should be tested at the *start* of a project that depends on
+it, not at the end. It was the last major integration step here and it could easily have
+blocked everything.
+
+**The second-hardest part was understanding a constraint rather than writing code.**
+
+An ESP32 has one radio and therefore one channel. Because the gateway must associate with an
