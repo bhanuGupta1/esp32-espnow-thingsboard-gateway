@@ -351,3 +351,91 @@ static void setupEspNow() {
 static uint8_t currentChannel() {
   uint8_t channel = 0;
   wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
+  esp_wifi_get_channel(&channel, &secondary);
+  return channel;
+}
+
+static void reportWifi() {
+  uint8_t mac[6] = {0};
+  esp_wifi_get_mac(WIFI_IF_STA, mac);
+  char macStr[18];
+  macToString(mac, macStr, sizeof(macStr));
+
+  Serial.printf("[GATEWAY] station MAC = %s\n", macStr);
+  Serial.printf("[GATEWAY] ip=%s  rssi=%d dBm\n",
+                WiFi.localIP().toString().c_str(), WiFi.RSSI());
+  Serial.println("[GATEWAY] --------------------------------------------------------");
+  Serial.printf("[GATEWAY] ACTIVE 2.4 GHz CHANNEL = %u\n", espnowChannel);
+  Serial.printf("[GATEWAY] Put this in sketch 04: ESPNOW_CHANNEL = %u\n", espnowChannel);
+  Serial.println("[GATEWAY] --------------------------------------------------------");
+}
+
+static void setupWifi() {
+  WiFi.mode(WIFI_STA);
+
+  // Power save parks the radio between access point beacons. A parked radio does
+  // not hear ESP-NOW frames, so this line is the difference between receiving
+  // every packet and losing an unpredictable share of them.
+  WiFi.setSleep(false);
+
+#if WIFI_USE_ENTERPRISE
+  // WPA2-Enterprise, PEAP with MSCHAPv2 inside. This is what university
+  // networks such as eduroam use: there is no shared password, each user
+  // authenticates with their own account against a RADIUS server.
+  //
+  // The identity argument is the OUTER identity, sent unencrypted during the
+  // handshake. The username and password travel inside the TLS tunnel.
+  //
+  // The certificate arguments are left NULL, so the board does not verify the
+  // RADIUS server's certificate. That is what makes this connect at all without
+  // shipping a CA bundle, and it is also why this configuration would be
+  // unacceptable on a production device: a rogue access point advertising the
+  // same SSID could harvest the credentials.
+  Serial.printf("[GATEWAY] connecting to \"%s\" (WPA2-Enterprise, PEAP) ...\n", WIFI_SSID);
+  Serial.printf("[GATEWAY] outer identity = %s\n", WIFI_EAP_IDENTITY);
+  WiFi.begin(WIFI_SSID, WPA2_AUTH_PEAP,
+             WIFI_EAP_IDENTITY, WIFI_EAP_USERNAME, WIFI_EAP_PASSWORD);
+#else
+  Serial.printf("[GATEWAY] connecting to \"%s\" (WPA2-Personal) ...\n", WIFI_SSID);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+#endif
+
+  uint32_t startedMs = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - startedMs < WIFI_BOOT_TIMEOUT_MS) {
+    delay(500);
+    Serial.print('.');
+  }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    espnowChannel = currentChannel();
+    wasWifiUp = true;
+    Serial.println("[GATEWAY] Wi-Fi connected");
+    reportWifi();
+    return;
+  }
+
+  // Carry on regardless. ESP-NOW does not need the access point, so the mesh
+  // half of the demonstration can still be shown while Wi-Fi keeps retrying in
+  // loop(). The channel is provisional until the association succeeds.
+  espnowChannel = currentChannel();
+  Serial.printf("[GATEWAY] Wi-Fi connect FAILED (status=%d). Retrying in the background.\n",
+                (int)WiFi.status());
+#if WIFI_USE_ENTERPRISE
+  Serial.println("[GATEWAY] Enterprise auth checks: identity, username and password in");
+  Serial.println("[GATEWAY] secrets.h; whether the account needs a domain suffix such as");
+  Serial.println("[GATEWAY] user@institution.ac.nz; and whether the network insists on");
+  Serial.println("[GATEWAY] server certificate validation, which this sketch does not do.");
+#else
+  Serial.println("[GATEWAY] Check: 2.4 GHz network, SSID spelling, password in secrets.h.");
+#endif
+  Serial.printf("[GATEWAY] Provisional channel is %u and may change once connected.\n",
+                espnowChannel);
+}
+
+static void ensureWifi() {
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!wasWifiUp) {
+      wasWifiUp = true;
+      uint8_t nowChannel = currentChannel();
+      Serial.println("[GATEWAY] Wi-Fi reconnected");
