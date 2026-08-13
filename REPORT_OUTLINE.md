@@ -142,3 +142,76 @@ Value keys are omitted until a real reading exists; the `_ok` / `_online` flags 
 ## 8. Testing and results
 
 Structure this as the acceptance criteria table. One row per criterion, with the evidence
+file and the observed result.
+
+| # | Criterion | Evidence | Result |
+|---|---|---|---|
+| 1 | Both DHT11s produce valid readings | `01_`, `03_` | |
+| 2 | Board 1 not connected to the AP | `03_` — `association: none, status=6` | |
+| 3 | Board 1 sends via ESP-NOW | `03_` — `send : OK (link-layer ack)` | |
+| 4 | Board 2 receives | `01_` — `received=634` | |
+| 5 | Board 2 deduplicates | `01_` — `duplicates=82, invalid=0` | |
+| 6 | Board 2 reads its own sensor | `01_` — `local_ok=yes` | |
+| 7 | Combined JSON payload | `01_` — both sensors, one message | |
+| 8 | ThingsBoard receives telemetry | screenshots + `02_` MQTT connect | |
+| 9 | Logs show node/gateway/ESP-NOW/Wi-Fi/MQTT status | all files | |
+| 10 | Losing Board 1 sets `node1_online` false | `05_` | |
+| 11 | Restarting Board 1 does not break dedup | `03_` + `04_` + `06_` | |
+
+For criterion 10, quote the threshold crossing directly — it is the cleanest single piece
+of evidence in the project:
+
+```
+node1_age_ms=11034   node1_online=true
+node1_age_ms=21034   node1_online=false
+node1_temperature=28.9   ← last known good, still published
+```
+
+`06_node_recovery.txt` completes the cycle: Board 1 reconnects with a new `boot_id`,
+`node1_online` returns to true, and `duplicates` stays at 0. Read alongside `05_` it gives
+the full offline-to-online story in two files.
+
+That capture also contains a useful internal cross-check: `node_uptime=220025 ms` at one
+packet every 5 s gives `seq=44`, which is exactly what arrived. Two independent counters on
+the sender agreeing means neither the timer nor the sequence logic has drifted.
+
+Include the four ThingsBoard screenshots: both temperature traces, both humidity traces,
+Latest telemetry showing all ten keys, and the device list showing State = Active.
+
+---
+
+## 9. Limitations
+
+Name these yourself rather than waiting to be asked.
+
+- **One hop only.** Two radios cannot demonstrate multi-hop forwarding. `ttl` and
+  `hop_count` are designed for but unexercised.
+- **Sensor resolution.** DHT11 quantises to roughly 1 °C, which is why the dashboard traces
+  are staircases rather than curves. The flat sections are quantisation, not a frozen sensor.
+- **Sensor self-heating.** Board 2 read consistently warmer than Board 1 early on. Board 2
+  runs the enterprise Wi-Fi supplicant and an always-on radio, and its DHT11 sits
+  centimetres away on the same breadboard. Partly a real thermal effect, partly part
+  tolerance.
+- **Unencrypted ESP-NOW and plain MQTT.** No payload encryption, port 1883 not 8883. The
+  ThingsBoard access token crosses the network in the clear.
+- **Credentials in flash.** Wi-Fi credentials compile into the firmware as plaintext and are
+  recoverable over USB. Acceptable for a classroom prototype; unacceptable for deployment.
+- **Manual channel configuration.** If the gateway roams to a different AP channel, the mesh
+  silently stops working while Wi-Fi and MQTT stay healthy. The gateway detects and warns,
+  but recovery is a manual re-upload.
+
+---
+
+## 10. Findings worth reporting as your own
+
+Two things measured rather than assumed:
+
+- **Outbound port 1883 is open on eduroam.** Proved by the MQTT return code: `state=5`
+  (not authorised) is a reply *from the broker*, whereas `state=-2` would mean the TCP
+  connection never opened. The packets completed a round trip through the campus firewall.
+- **WPA2-Enterprise costs ~97 KB of flash.** The gateway sketch went from 69% to 77% of a
+  1.31 MB partition when PEAP was enabled. Enterprise authentication is not free.
+
+Also worth noting: eduroam authentication succeeded with the realm `@op.ac.nz` and failed
+with `@student.op.ac.nz`. eduroam routes authentication by the domain after the `@`, so the
+email domain and the RADIUS realm are not necessarily the same string.
