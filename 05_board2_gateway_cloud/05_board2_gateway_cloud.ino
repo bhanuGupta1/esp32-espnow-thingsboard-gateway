@@ -528,3 +528,91 @@ static void ensureMqtt() {
   Serial.println("[GATEWAY] state  5 = not authorised (token not accepted by the device)");
 }
 
+// ===========================================================================
+// Local sensor
+// ===========================================================================
+
+static void readLocalSensor() {
+  if (millis() - lastLocalReadMs < LOCAL_READ_INTERVAL_MS) {
+    return;
+  }
+  lastLocalReadMs = millis();
+
+  float humidity    = dht.readHumidity();
+  float temperature = dht.readTemperature();
+
+  if (isnan(humidity) || isnan(temperature)) {
+    // Keep the previous good values but flag the sensor as unhealthy. The
+    // gateway_sensor_ok key is what tells the dashboard the truth.
+    localOk = false;
+    return;
+  }
+
+  localOk       = true;
+  localHaveEver = true;
+  localT        = temperature;
+  localH        = humidity;
+}
+
+// ===========================================================================
+// Telemetry
+// ===========================================================================
+
+// Append to buf while tracking the running length, refusing to produce a
+// truncated payload. A half-written JSON object published to ThingsBoard is
+// worse than no publish at all, because it looks like it worked.
+static bool appendf(char *buf, size_t bufLen, int &n, const char *fmt, ...) {
+  if (n < 0 || (size_t)n >= bufLen) {
+    return false;
+  }
+  va_list ap;
+  va_start(ap, fmt);
+  int written = vsnprintf(buf + n, bufLen - n, fmt, ap);
+  va_end(ap);
+
+  if (written < 0 || (size_t)written >= bufLen - (size_t)n) {
+    return false;  // would have been truncated
+  }
+  n += written;
+  return true;
+}
+
+static int buildPayload(char *buf, size_t bufLen) {
+  uint32_t ageMs  = node1HaveEver ? (millis() - node1LastRxMs) : 0;
+  bool     online = node1HaveEver && (ageMs < NODE_STALE_TIMEOUT_MS);
+
+  int  n  = 0;
+  bool ok = true;
+
+  ok = ok && appendf(buf, bufLen, n, "{");
+
+  // Never let a NaN reach the payload. snprintf renders NaN as "nan", which is
+  // not valid JSON, and ThingsBoard discards the entire message rather than the
+  // one bad field. A value key is omitted until there is a real number for it;
+  // the matching _ok / _online flag always ships so the dashboard can explain
+  // the gap.
+  if (localHaveEver) {
+    ok = ok && appendf(buf, bufLen, n,
+                       "\"gateway_temperature\":%.1f,\"gateway_humidity\":%.1f,",
+                       localT, localH);
+  }
+  ok = ok && appendf(buf, bufLen, n, "\"gateway_sensor_ok\":%s,",
+                     localOk ? "true" : "false");
+
+  if (node1HaveEver) {
+    ok = ok && appendf(buf, bufLen, n,
+                       "\"node1_temperature\":%.1f,\"node1_humidity\":%.1f,"
+                       "\"node1_sequence\":%lu,\"node1_age_ms\":%lu,",
+                       node1T, node1H,
+                       (unsigned long)node1Seq, (unsigned long)ageMs);
+  }
+  ok = ok && appendf(buf, bufLen, n, "\"node1_online\":%s,",
+                     online ? "true" : "false");
+
+  ok = ok && appendf(buf, bufLen, n,
+                     "\"duplicate_count\":%lu,\"espnow_received_count\":%lu}",
+                     (unsigned long)duplicateCount,
+                     (unsigned long)espnowReceivedCount);
+
+  return ok ? n : -1;
+}
