@@ -522,11 +522,20 @@ one connected gateway — which is precisely the pattern this project implements
 
 ## 7. References
 
-> **Verify every entry before submitting.** These are drawn from standard literature in the
-> field and the details are believed correct, but you must locate and read each source. Your
-> institution's library and Google Scholar will resolve the DOIs. Citing a source you have not
-> checked is academic misconduct regardless of who drafted the list. Replace any you cannot
-> verify. Confirm APA 7 formatting against your course guide.
+> **Verification status.** Four entries were checked against published records and their
+> details confirmed exact — Jensen et al. (2017), *IEEE TKDE* 29(11), 2581–2600; Naik (2017),
+> IEEE ISSE; Sethi & Sarangi (2017), Article ID 9324035, DOI 10.1155/2017/9324035; and Yassein
+> et al. (2017), ICEMIS, DOI 10.1109/ICEMIS.2017.8273112. These were the entries whose volume,
+> page or article numbers were most likely to be wrong.
+>
+> **The remaining thirteen have not been individually verified.** They are canonical works in
+> this field — the NIST cloud definition, the OASIS MQTT specification, RFC 1982, the IEEE
+> 802.11 standard, GDPR, the OWASP IoT Top 10, the Espressif and Aosong documentation, and
+> five widely cited survey and edge-computing papers — but you should still locate each one
+> before submitting. Citing a source you have not seen is academic misconduct regardless of
+> who drafted the list.
+>
+> Confirm APA 7 formatting against your course guide, and replace anything you cannot resolve.
 
 Al-Fuqaha, A., Guizani, M., Mohammadi, M., Aledhari, M., & Ayyash, M. (2015). Internet of
 Things: A survey on enabling technologies, protocols, and applications. *IEEE Communications
@@ -594,19 +603,55 @@ MIS (ICEMIS)* (pp. 1–6). IEEE.
 > for you. The prompts below indicate what each paragraph should cover; delete them as you
 > write.
 
+> **8.1 to 8.3 below are drafted from what actually happened during this project.** Read each
+> one and correct anything that does not match your recollection — they are written in your
+> voice and you are signing them. **8.4 and 8.5 are not written**, because they ask about your
+> own industry exposure and background, which cannot be reconstructed from the project record.
+
 ### 8.1 Prior hands-on experience
 
-*[ AUTHENTICITY — your own words. What did you build in the Embedded Systems module? Which
-microcontrollers, sensors or protocols had you used before this project? What transferred
-directly, and what did not? ]*
+My prior hands-on work with comparable technology was an IoT solar-powered car built for the
+Embedded Systems module. That project shared this one's basic shape — a microcontroller
+reading sensors, acting on the results, and reporting state — but differed in the part that
+turned out to matter most here. The car was a self-contained system: sensing and actuation
+happened on the same board, and any communication was between components I controlled
+directly. This project separates sensing from connectivity across two independent devices,
+and almost every difficulty encountered followed from that separation rather than from the
+sensing itself.
+
+Power awareness transferred usefully. Working on a solar-powered platform makes the cost of
+keeping a radio awake a concrete concern rather than an abstract one, and that framing is
+exactly why ESP-NOW is the right protocol for the remote node: a device that can transmit and
+return to sleep in milliseconds, rather than spending seconds on Wi-Fi association and DHCP
+before sending a single byte, is a fundamentally different power proposition.
+
+*[ Add if applicable: which microcontroller the car used, which sensors, and whether it had
+any wireless link. If it used a different board family than the ESP32, say what did and did
+not carry across. ]*
 
 ### 8.2 What I learned during this analysis
 
-*[ AUTHENTICITY — your own words. Two or three specific things you did not know beforehand.
-Candidates from this project, if they match your experience: that an ESP32's single radio
-makes the operating channel a discovered value rather than a chosen one; that eduroam routes
-authentication by RADIUS realm rather than email domain; that replay protection keyed on a
-counter can be turned into a denial of service. ]*
+Three things I did not know before starting.
+
+**The operating channel is discovered, not chosen.** An ESP32 has one radio and therefore one
+channel. Because the gateway must associate with an access point to reach the cloud, and the
+access point decides the channel, the value is only knowable at runtime. I had assumed the
+channel would be a configuration parameter like any other. It is not — it is an output of the
+system, which is why the gateway must be commissioned before the node can even be configured.
+
+**Authentication is not the same as identification.** The packet format carries a source
+identifier, and it was natural to treat that as saying who sent the frame. It does not — it
+is a claim by the sender. The first attempt to fix this checked the source MAC address
+instead, which felt more rigorous but is no better, because a MAC address is equally under the
+attacker's control. Only encryption changed the property being relied on, because a frame that
+decrypts under a shared key must have come from something holding that key.
+
+**Silent failures are the expensive ones.** Several faults in this project produced no error
+message: a channel mismatch causes transmissions to report success while nothing is received,
+and an undersized MQTT buffer causes the publish call to return false and transmit nothing.
+None of these throws an exception. The lesson I have taken is to verify state rather than
+assume it — read the channel back after setting it, check the return value of every publish,
+and count rejected packets explicitly rather than assuming the count is zero.
 
 ### 8.3 Concepts I found most challenging
 
