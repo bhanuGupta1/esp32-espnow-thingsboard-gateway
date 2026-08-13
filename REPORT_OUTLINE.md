@@ -70,3 +70,75 @@ argue it — the marker will be looking for whether you noticed it mattered.
 - `03_node_boot_and_send.txt` — `channel requested=1 actual=1`, read back to confirm
 
 **Your analysis:** what would break if Board 1 also associated with the access point?
+
+---
+
+## 5. Packet design
+
+- The 26-byte struct table (copy from `README.md` §5).
+- Why each field exists. `boot_id` deserves its own paragraph — see section 6.
+- `ttl` and `hop_count` are carried but never decremented. Say so, and say why: there is
+  nothing to forward to in a one-hop topology. They exist so the format would not have to
+  change if the network grew.
+- Why there is no checksum: 802.11 already CRC-checks every delivered frame, and the
+  gateway's length, version and range checks catch anything structurally wrong.
+
+**Validation performed by the gateway:** exact length, protocol version, message type,
+destination ID, source ID, non-NaN floats, plausible temperature and humidity ranges.
+
+**Evidence:** `01_gateway_running_state.txt` — `invalid=0` across 634 packets.
+
+---
+
+## 6. Deduplication
+
+Key: `(src_id, boot_id, seq)`. Strategy: strict last-sequence-wins.
+
+- Within one sender session, any sequence number at or below the highest already accepted
+  is a duplicate.
+- Justification: ESP-NOW unicast is link-layer acknowledged and does not reorder over a
+  two-radio link, so a low sequence number means a retransmission, not a late arrival.
+- A sequence number that jumps *forward* is a gap, not a duplicate — those packets were
+  lost, not repeated — so it is accepted and the baseline moves up.
+- **`boot_id` is the load-bearing part.** Board 1 randomises it every power-up and restarts
+  sequencing at 1. Without it, a restart would look identical to a replay and the node
+  would never come back.
+
+**Evidence:**
+- `01_gateway_running_state.txt` — `duplicates=82` out of 164 sent (forced with
+  `SEND_DUPLICATE_FOR_DEMO`), exactly half rejected
+- `03_node_boot_and_send.txt` + `04_gateway_accepts_new_bootid.txt` — new `boot_id`,
+  sequence rebased, `duplicates=0`
+
+**Worth mentioning:** the gateway was also restarted mid-stream during testing, wiping its
+dedup memory while Board 1 kept transmitting at `seq=475`. It re-synced correctly. That is
+the mirror case of the stated criterion and was not planned for.
+
+---
+
+## 7. Implementation notes
+
+Three decisions worth defending in writing, because each one is a bug avoided rather than a
+feature added:
+
+1. **Callback discipline.** The ESP-NOW receive callback runs on the Wi-Fi task. It
+   validates, copies into a FreeRTOS queue, and returns — no MQTT, no sensor reads, no
+   delays, no printing. Blocking there starves the Wi-Fi driver and can trip the task
+   watchdog. All processing happens in `loop()`.
+2. **`WiFi.setSleep(false)`.** A connected station parks its radio between AP beacons by
+   default, and a parked radio does not hear ESP-NOW frames. One line; the difference
+   between reliable reception and unexplained intermittent loss.
+3. **`mqtt.setBufferSize(512)`.** PubSubClient defaults to 256 bytes and silently returns
+   `false` above that. The full MQTT packet here is ~259 bytes (23-byte topic + 231-byte
+   payload + headers), and the payload *grows* once remote data arrives — so the default
+   would have worked in early testing and failed exactly when the mesh started working.
+
+Also worth a line: NaN never reaches the JSON. `snprintf` renders NaN as `nan`, which is
+invalid JSON, and ThingsBoard discards the entire message rather than the one bad field.
+Value keys are omitted until a real reading exists; the `_ok` / `_online` flags always ship.
+
+---
+
+## 8. Testing and results
+
+Structure this as the acceptance criteria table. One row per criterion, with the evidence
