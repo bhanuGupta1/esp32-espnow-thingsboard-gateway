@@ -167,3 +167,87 @@ rather than on sensing, that is close to a neutral trade.
    │ Wi-Fi station mode, radio up │
    │ NOT associated with any AP   │
    │ channel pinned manually      │
+   └──────────────┬───────────────┘
+                  │  ESP-NOW unicast, 26-byte packet, every 5 s
+                  │  addressed to Board 2's station MAC
+                  ▼
+   BOARD 2  (Root Gateway + Local Sensor, root_id = 0)
+   MAC 44:1D:64:F4:F1:C8
+   ┌──────────────────────────────┐
+   │ DHT11 on GPIO5               │
+   │ associated with 2.4 GHz AP   │  ← the AP determines the channel
+   │ ESP-NOW receiver, same ch.   │
+   │ validate → dedup → merge     │
+   └──────────────┬───────────────┘
+                  │  MQTT, port 1883, every 10 s
+                  │  topic v1/devices/me/telemetry
+                  ▼
+             ThingsBoard Cloud
+```
+
+### 4.2 The single-radio constraint
+
+This is the governing design constraint of the entire project.
+
+An ESP32 has one radio and is therefore on one channel at any instant. ESP-NOW frames are
+only heard by a receiver sitting on that same channel.
+
+Board 2 must associate with a Wi-Fi access point to reach the cloud, and **the access point
+determines Board 2's channel**. Board 2 cannot choose it. The channel is therefore a value
+that Board 2 *discovers at runtime and reports*, and Board 1 must be pinned to that value
+manually.
+
+Two consequences follow directly:
+
+1. **Board 1 must not associate with the access point.** If it did, it would negotiate its
+   own channel and DHCP lease for no benefit, and the two boards could independently drift
+   onto different channels whenever the router moved either of them. Station mode without
+   association gives Board 1 a working radio and full manual control of its channel.
+2. **The upload order is fixed.** Board 2's firmware must run first, because it is the only
+   way to learn the channel. Only then can Board 1 be configured and flashed.
+
+In testing, Board 2 associated on **channel 1** and obtained IP `10.33.x.x`. Board 1 was
+configured with `ESPNOW_CHANNEL = 1` and confirmed the setting by reading it back:
+
+```
+[NODE] channel requested=1 actual=1
+```
+
+The read-back exists because a silently failed channel set produces the project's worst
+failure mode — sends that appear to be queued successfully but that nothing can ever hear.
+
+### 4.3 Why two sensors
+
+Board 1 alone would prove only that a radio link works. Board 2's local sensor is what makes
+the gateway do what a real gateway does: contribute its own data, merge it with data arriving
+from the field, and present a single coherent view upstream. That merge is the aggregation
+the project is about, and it is only observable because there are two independent sources.
+
+---
+
+## 5. Packet design
+
+### 5.1 Structure
+
+```c
+#pragma pack(push, 1)
+typedef struct {
+  uint8_t  version;        // protocol version = 1
+  uint8_t  msg_type;       // 1 = sensor data
+  uint8_t  src_id;         // 1 = Board 1
+  uint8_t  dst_id;         // 0 = root/gateway
+  uint32_t boot_id;        // randomised once per power-up
+  uint32_t seq;            // monotonic within one boot
+  uint8_t  ttl;            // 3, carried but never decremented
+  uint8_t  hop_count;      // 0
+  float    temperature_c;
+  float    humidity_pct;
+  uint32_t uptime_ms;      // sender's millis()
+} mesh_packet_t;
+#pragma pack(pop)
+static_assert(sizeof(mesh_packet_t) == 26, "layout changed");
+```
+
+26 bytes against an ESP-NOW payload limit of 250. `#pragma pack(1)` removes compiler padding
+so the layout is deterministic.
+
