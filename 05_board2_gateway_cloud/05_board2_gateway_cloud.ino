@@ -86,3 +86,91 @@ typedef struct {
   uint8_t  dst_id;
   uint32_t boot_id;
   uint32_t seq;
+  uint8_t  ttl;
+  uint8_t  hop_count;
+  float    temperature_c;
+  float    humidity_pct;
+  uint32_t uptime_ms;
+} mesh_packet_t;
+#pragma pack(pop)
+
+static_assert(sizeof(mesh_packet_t) == 26, "mesh_packet_t layout changed, update sketch 04 to match");
+
+// What actually travels through the queue: the validated packet plus the MAC it
+// arrived from, so the log line can name the sender.
+typedef struct {
+  mesh_packet_t pkt;
+  uint8_t       src_mac[6];
+} rx_item_t;
+
+// ===========================================================================
+// State
+// ===========================================================================
+
+DHT dht(DHT_PIN, DHT_KIND);
+
+WiFiClient   netClient;
+PubSubClient mqtt(netClient);
+
+static char     mqttClientId[32] = {0};
+
+// The channel the access point put us on. Board 1 must be pinned to this.
+static uint8_t  espnowChannel  = 0;
+
+// Handoff from the ESP-NOW receive callback to loop(). A FreeRTOS queue is used
+// rather than a shared struct plus a flag because the callback runs in the Wi-Fi
+// task while loop() runs in the Arduino task. The queue gives correct
+// cross-task handoff without hand-rolled locking, and its small depth absorbs a
+// burst without dropping anything.
+static QueueHandle_t rxQueue = nullptr;
+
+// Written by the callback, read by loop(). Single writer, so a plain volatile
+// counter is sufficient here.
+static volatile uint32_t rxInvalidCount   = 0;
+static volatile uint32_t rxQueueFullCount = 0;
+
+// Telemetry counters.
+static uint32_t espnowReceivedCount = 0;  // packets that passed validation
+static uint32_t duplicateCount      = 0;  // of those, rejected as duplicates
+
+// Last known good remote reading. Kept after Board 1 goes offline so dashboard
+// widgets do not blank out; node1_online carries the truth about freshness.
+static bool     node1HaveEver  = false;
+static float    node1T         = 0.0f;
+static float    node1H         = 0.0f;
+static uint32_t node1Seq       = 0;
+static uint32_t node1LastRxMs  = 0;
+
+// Last known good local reading, plus whether the most recent attempt worked.
+static bool  localHaveEver = false;
+static bool  localOk       = false;
+static float localT        = 0.0f;
+static float localH        = 0.0f;
+
+// Scheduling.
+static uint32_t lastLocalReadMs = 0;
+static uint32_t lastPublishMs   = 0;
+static uint32_t lastWifiTryMs   = 0;
+static uint32_t lastMqttTryMs   = 0;
+static bool     wasWifiUp       = false;
+
+// ---------------------------------------------------------------------------
+// Duplicate detection state
+// ---------------------------------------------------------------------------
+//
+// The dedup key is (src_id, boot_id, seq). boot_id is the important part: it is
+// randomised every time Board 1 powers up, so when Board 1 restarts and its
+// sequence numbers drop back to 1, the gateway can tell that apart from an old
+// packet being replayed. With only one remote node there is a single slot; a
+// larger mesh would make this an array indexed by src_id.
+typedef struct {
+  bool     seen;
+  uint32_t boot_id;
+  uint32_t last_seq;
+} remote_state_t;
+
+static remote_state_t node1State = { false, 0, 0 };
+
+// ===========================================================================
+// Duplicate detection
+// ===========================================================================
