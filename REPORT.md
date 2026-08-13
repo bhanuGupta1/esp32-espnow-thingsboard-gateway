@@ -420,3 +420,88 @@ gapped, without ever misrepresenting stale data as current.
 ### 7.5 Scheduling
 
 All timing in the final sketches uses `millis()` comparison rather than blocking `delay()`.
+Board 1 transmits every 5 s; Board 2 reads its local sensor every 2 s and publishes every
+10 s. Wi-Fi and MQTT reconnection are both non-blocking retry loops — a blocking wait would
+stall packet processing and local sensing for as long as the network stayed down.
+
+### 7.6 Wi-Fi: WPA2-Enterprise
+
+The deployment network is an institutional eduroam service using WPA2-Enterprise with
+802.1X/PEAP rather than a pre-shared key. The installed core supports this
+(`CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=y`), and the gateway sketch selects between the
+personal and enterprise forms of `WiFi.begin()` at compile time via a flag in `secrets.h`.
+
+The implementation passes `NULL` for the CA certificate bundle, so the RADIUS server's
+certificate is not validated. This is what allows the connection to succeed without shipping
+an institutional CA certificate, and it is also why the configuration would be unacceptable
+in production: a rogue access point advertising the same SSID could harvest the credentials.
+
+### 7.7 Memory footprint
+
+| Sketch | Flash | % of 1.31 MB |
+|---|---|---|
+| `01`/`02` — DHT test only | 284 KB | 21% |
+| `03` — adds `WiFi.h` | 885 KB | 67% |
+| `04` — ESP-NOW sender | 898 KB | 68% |
+| `05` — gateway, WPA2-Personal | 915 KB | 69% |
+| `05` — gateway, WPA2-Enterprise | 1012 KB | **77%** |
+
+Two observations. First, adding `WiFi.h` costs roughly 600 KB — the radio stack, lwIP and
+the network event loop dominate the binary far more than application logic does. Second,
+enabling WPA2-Enterprise costs a further ~97 KB for the PEAP/TLS supplicant.
+
+---
+
+## 8. Testing and results
+
+### 8.1 Method
+
+The system was built and validated in stages, each stage establishing a fact the next stage
+depends on: individual sensor bring-up, gateway identity discovery, gateway cloud
+connectivity, then the ESP-NOW link. Serial output was captured to file at each stage.
+
+### 8.2 Acceptance criteria
+
+| # | Criterion | Evidence | Result |
+|---|---|---|---|
+| 1 | Both DHT11 sensors produce valid readings | `01_`, `03_` | ✅ Board 1 19.4–28.9 °C / 31–53 %; Board 2 21.0–22.6 °C / 54–58 % |
+| 2 | Board 1 is not connected to the Wi-Fi AP | `03_` | ✅ `Wi-Fi association: none (by design), status=6` |
+| 3 | Board 1 sends readings through ESP-NOW | `03_` | ✅ `send to 44:1D:64:F4:F1:C8 : OK (link-layer ack received)` |
+| 4 | Board 2 receives them | `01_` | ✅ `espnow_received_count=634` |
+| 5 | Board 2 deduplicates | `01_` | ✅ `duplicate_count=82`, `invalid=0` |
+| 6 | Board 2 reads its own sensor | `01_` | ✅ `local_ok=yes` |
+| 7 | Both readings in one JSON payload | `01_` | ✅ 231-byte combined message |
+| 8 | ThingsBoard receives live telemetry | screenshots, `02_` | ✅ device State = Active, all 10 keys present |
+| 9 | Logs show node/gateway/ESP-NOW/Wi-Fi/MQTT status | all | ✅ `[NODE]` / `[GATEWAY]` prefixes throughout |
+| 10 | Losing Board 1 sets `node1_online` false | `05_` | ✅ transition at the 20 s threshold |
+| 11 | Restarting Board 1 does not break dedup | `03_`, `04_`, `06_` | ✅ new `boot_id`, sequence rebased, no duplicate flood |
+
+### 8.3 Combined payload
+
+A representative published message:
+
+```json
+{"gateway_temperature":21.4,"gateway_humidity":54.0,"gateway_sensor_ok":true,
+ "node1_temperature":28.0,"node1_humidity":36.0,"node1_sequence":12,
+ "node1_age_ms":686,"node1_online":true,"duplicate_count":0,
+ "espnow_received_count":76}
+```
+
+Both sensors, two physically separate boards, one message. Only one of those boards has any
+network connection.
+
+### 8.4 Duplicate rejection
+
+Duplicate transmission was deliberately enabled on Board 1 (`SEND_DUPLICATE_FOR_DEMO`),
+causing every reading to be sent twice with an identical sequence number:
+
+```
+[GATEWAY] ESP-NOW rx from 44:1D:64:F5:FA:24  node=1 seq=4 boot_id=2428029494 ...
+[GATEWAY] DUPLICATE rejected  node=1 boot_id=2428029494 seq=4  duplicates=1
+...
+received=18  duplicates=9  invalid=0
+```
+
+Exactly half of all received packets were rejected, across 164 transmissions. With the flag
+disabled, the duplicate counter froze while the received counter continued climbing —
+confirming the logic discriminates rather than rejecting indiscriminately.
