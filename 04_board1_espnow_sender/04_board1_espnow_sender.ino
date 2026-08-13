@@ -150,3 +150,79 @@ static void setupRadio() {
   // Station mode brings the radio up. It does NOT associate with anything.
   WiFi.mode(WIFI_STA);
 
+  // Prevent the board from silently rejoining a network whose credentials are
+  // still sitting in NVS from an earlier sketch. That association would move
+  // the channel out from under ESP-NOW.
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false, true);  // wifioff=false, eraseap=true
+  delay(100);
+
+  // Pin the radio to the gateway's channel. The promiscuous toggle is the
+  // documented way to make esp_wifi_set_channel take effect reliably; it is
+  // harmless when the station is unassociated.
+  esp_wifi_set_promiscuous(true);
+  esp_err_t err = esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  esp_wifi_set_promiscuous(false);
+
+  if (err != ESP_OK) {
+    Serial.printf("[NODE] esp_wifi_set_channel failed: %s\n", esp_err_to_name(err));
+  }
+
+  // Read the channel back rather than assuming the request was honoured. A
+  // mismatch here is the single most common reason a two-board ESP-NOW demo
+  // reports successful sends that never arrive.
+  uint8_t actual = 0;
+  wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
+  esp_wifi_get_channel(&actual, &secondary);
+  Serial.printf("[NODE] channel requested=%u actual=%u\n", ESPNOW_CHANNEL, actual);
+  if (actual != ESPNOW_CHANNEL) {
+    Serial.println("[NODE] WARNING channel mismatch. ESP-NOW will not reach the gateway.");
+  }
+
+  uint8_t ownMac[6] = {0};
+  esp_wifi_get_mac(WIFI_IF_STA, ownMac);
+  char macStr[18];
+  macToString(ownMac, macStr, sizeof(macStr));
+  Serial.printf("[NODE] own station MAC = %s\n", macStr);
+  Serial.printf("[NODE] Wi-Fi association: none (by design), status=%d\n", (int)WiFi.status());
+}
+
+static void setupEspNow() {
+  esp_err_t err = esp_now_init();
+  if (err != ESP_OK) {
+    Serial.printf("[NODE] esp_now_init failed: %s - halting\n", esp_err_to_name(err));
+    while (true) {
+      delay(1000);
+    }
+  }
+  Serial.println("[NODE] ESP-NOW initialised");
+
+  esp_now_register_send_cb(onEspNowSent);
+
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, GATEWAY_MAC, 6);
+  peer.channel = ESPNOW_CHANNEL;
+  peer.ifidx   = WIFI_IF_STA;
+  peer.encrypt = false;  // unencrypted keeps the classroom setup debuggable
+
+  err = esp_now_add_peer(&peer);
+  if (err != ESP_OK) {
+    Serial.printf("[NODE] esp_now_add_peer failed: %s\n", esp_err_to_name(err));
+  } else {
+    char macStr[18];
+    macToString(GATEWAY_MAC, macStr, sizeof(macStr));
+    Serial.printf("[NODE] gateway peer added: %s on channel %u\n", macStr, ESPNOW_CHANNEL);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);  // let the USB serial port settle so the banner is not lost
+  Serial.println();
+  Serial.println("[NODE] ============================================");
+  Serial.println("[NODE] 04_board1_espnow_sender");
+  Serial.println("[NODE] ============================================");
+
+  // A fresh random identifier each boot. The gateway uses it to tell "Board 1
+  // restarted and its sequence numbers went back to zero" apart from "Board 1
+  // is replaying old packets".
