@@ -655,18 +655,65 @@ and count rejected packets explicitly rather than assuming the count is zero.
 
 ### 8.3 Concepts I found most challenging
 
-*[ AUTHENTICITY — your own words. Be specific and honest. What actually took the longest, and
-why? What did you get wrong first? ]*
+The hardest single problem was not a concept but a diagnosis, and I got it wrong before I got
+it right.
+
+After enabling encryption on the radio link, the system stopped delivering packets entirely.
+The obvious inference was that encryption had broken it, and I initially recorded that
+conclusion. It was false. The gateway had roamed to an access point on a different channel at
+some point during the same session, and the node was still pinned to the old one. Two
+independent faults were present at once, and the symptom of the second — no packets arriving —
+was indistinguishable from the expected symptom of the first. Correcting the channel restored
+delivery with encryption untouched.
+
+What made this difficult was that the wrong explanation was entirely reasonable. The failure
+appeared immediately after a specific change, and attributing it to that change is normally
+sound reasoning. What I would do differently is establish a known-good baseline before
+changing anything security-related, so that a regression can be attributed with confidence
+rather than by assumption.
+
+The other genuine difficulty was the institutional Wi-Fi authentication, which consumed more
+time than the ESP-NOW protocol, the deduplication logic and the cloud integration combined.
+Authentication failed with a status code that is returned identically for a wrong password, a
+wrong network, and an out-of-range access point, so the error message carried no diagnostic
+information at all. The cause turned out to be that eduroam routes authentication by RADIUS
+realm rather than by email domain: an address valid for email was not a registered
+authentication realm. I found this by controlled experiment rather than by reasoning, which
+was itself instructive — when a system offers no diagnostic, changing one variable and
+retesting is faster than thinking harder.
 
 ### 8.4 Real-world parallels
 
-*[ AUTHENTICITY — your own words. Where have you seen comparable architecture in industry,
-in previous study, or in employment? ]*
+> **Not written — this section needs content only you can supply.** The brief asks you to
+> "connect the project to real-world applications you have encountered in industry", and I
+> have no record of where you have worked or studied previously.
+>
+> The architecture generalises to any setting where sensing must happen beyond network
+> coverage but aggregation can happen within it. Candidate parallels, if any match something
+> you have actually seen:
+>
+> - Cold-chain monitoring: a gateway at a loading dock serving battery nodes inside chilled storage
+> - Agricultural sensing: one connected gateway at a farmhouse, unconnected nodes across a field
+> - Building management retrofits: running network cable to each sensing point is prohibitive
+> - Retail or warehouse asset tracking: many cheap tags, few connected readers
+>
+> Pick one you have genuinely encountered and describe what you saw. If none, say so and
+> discuss a documented deployment instead, cited properly — that is honest and still earns the
+> marks.
 
 ### 8.5 Insights from my own background
 
-*[ AUTHENTICITY — your own words. What perspective do you bring that another student on this
-course would not? ]*
+> **Not written — this section is about you.**
+>
+> You mentioned leadership. If that is the angle, the useful version is specific rather than
+> general: what did you actually decide or coordinate on this project, and what did it change?
+> There is real material available — the work was split with a project partner, the choice to
+> use institutional Wi-Fi was made knowing it carried risk, and the decision to submit the
+> design for independent adversarial review is what surfaced the security flaw that a
+> functional test would never have found.
+>
+> Two or three sentences naming a decision you made and its consequence will read better than
+> a paragraph asserting a quality.
 
 ---
 
