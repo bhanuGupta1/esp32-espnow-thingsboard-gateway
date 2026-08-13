@@ -336,3 +336,87 @@ session as the board was power-cycled by uploads and unplugs, and the gateway re
 correctly every time without a single false duplicate.
 
 ### 6.3 The mirror case
+
+During testing the *gateway* was restarted mid-stream, wiping its deduplication memory while
+Board 1 continued transmitting on an unchanged `boot_id` at `seq = 475`. A naive
+implementation has nothing to compare against in this situation and could either reject the
+stream or accept blindly.
+
+The observed behaviour was correct: the `!seen` branch fired, the gateway rebased to 475, and
+accepted the stream immediately with `duplicates = 0`. The logic therefore handles restarts
+in both directions — node reboot and gateway reboot. Only the first was a stated requirement.
+
+---
+
+## 7. Implementation
+
+### 7.1 Environment
+
+| Setting | Value |
+|---|---|
+| IDE | Arduino IDE 2 (`arduino-cli` 1.3.1 used for automated builds) |
+| Board | ESP32 Dev Module (`esp32:esp32:esp32`) |
+| Core | arduino-esp32 **3.3.3**, built on ESP-IDF 5.5 |
+| Serial | 115200 baud |
+
+**Libraries:** DHT sensor library 1.4.7 (Adafruit), Adafruit Unified Sensor 1.1.15,
+PubSubClient 2.8 (Nick O'Leary). Built-in headers: `WiFi.h`, `esp_now.h`, `esp_wifi.h`.
+
+### 7.2 ESP-NOW callback signatures on this core
+
+ESP-IDF 5.5 changed both ESP-NOW callback signatures. The installed header defines:
+
+```c
+typedef void (*esp_now_send_cb_t)(const esp_now_send_info_t *tx_info, esp_now_send_status_t status);
+typedef void (*esp_now_recv_cb_t)(const esp_now_recv_info_t *info, const uint8_t *data, int data_len);
+```
+
+The destination MAC is now reached via `tx_info->des_addr` and the sender MAC via
+`info->src_addr`. The widely published older form, taking a bare `const uint8_t *mac`, does
+not compile against this core. The installed headers were inspected before writing the
+callbacks rather than relying on published examples, and both sketches compiled without
+error on the first attempt as a result.
+
+### 7.3 Three decisions that prevent specific failures
+
+Each of the following is a bug avoided rather than a feature added.
+
+**Callback discipline.** The ESP-NOW receive callback executes on the Wi-Fi task, not the
+Arduino task. It validates the frame, copies it into a FreeRTOS queue, and returns. It
+performs no MQTT operations, no sensor reads, no delays and no serial output. Blocking in
+that callback starves the Wi-Fi driver, drops frames queued behind the one being handled, and
+can trip the task watchdog. All deduplication, logging and publishing happens in `loop()`,
+where blocking is harmless. A queue was used rather than a shared struct and a flag because
+it provides correct cross-task handoff without hand-rolled locking.
+
+**`WiFi.setSleep(false)`.** A connected ESP32 station enables power save by default, parking
+its radio between access point beacon intervals. A parked radio does not hear ESP-NOW frames
+arriving during those windows. The resulting failure is intermittent packet loss that
+resembles poor range rather than a configuration error. This single line is the difference
+between reliable reception and unpredictable loss.
+
+**`mqtt.setBufferSize(512)`.** PubSubClient's default buffer is 256 bytes, above which
+`publish()` silently returns `false` and transmits nothing. The full MQTT packet here is
+approximately 259 bytes: a 23-byte topic, a 231-byte payload, and headers. Critically, the
+payload *grows* once remote data begins arriving — 144 bytes before Board 1 came online, 231
+after. The default would therefore have worked during early testing and failed at precisely
+the moment the mesh started working, which is the most misleading possible failure timing.
+
+### 7.4 NaN handling and sparse keys
+
+`snprintf` renders a NaN float as the literal text `nan`, which is not valid JSON.
+ThingsBoard discards the *entire* message rather than the one malformed field, so a single
+failed sensor read would destroy an otherwise complete payload.
+
+The implementation therefore omits a value key until a genuine reading exists for it. Before
+the first successful local read there is no `gateway_temperature`; before the first packet
+from Board 1 there are no `node1_*` value keys. The `gateway_sensor_ok` and `node1_online`
+booleans always ship, so a consumer can always distinguish "no data yet" from "data is stale".
+
+Once a valid reading has been seen, the last known good value continues to be published while
+the flag carries the truth about freshness. This keeps dashboard charts continuous rather than
+gapped, without ever misrepresenting stale data as current.
+
+### 7.5 Scheduling
+
+All timing in the final sketches uses `millis()` comparison rather than blocking `delay()`.
