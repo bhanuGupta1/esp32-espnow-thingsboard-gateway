@@ -658,3 +658,86 @@ hotspot to isolate that.
 
 ### Wi-Fi reconnected but ESP-NOW stopped working
 
+Sketch 05 detects this and prints `WARNING channel changed N -> M`. Routers with automatic
+channel selection move channels. Board 1 is pinned to the old one. Put the new channel in
+sketch 04 and re-upload it. This failure is nasty precisely because Wi-Fi and MQTT stay
+perfectly healthy while the mesh half goes dead.
+
+### `duplicate_count` never leaves zero
+
+In normal operation this is **correct, not broken**. ESP-NOW unicast is acknowledged at the
+link layer, so genuine duplicates are rare. A counter sitting at zero means nothing has been
+duplicated, not that detection is dead.
+
+To prove the mechanism works, force it: set `SEND_DUPLICATE_FOR_DEMO` to `1` in sketch 04 and
+re-upload. Every reading is then transmitted twice with the same sequence number, so the
+gateway accepts one and counts exactly one duplicate per reading. Set it back to `0`
+afterwards.
+
+If `duplicate_count` stays at zero even with that flag on, check that sketch 05 does not print
+the `isDuplicate() is still the stub` warning at boot. That warning appears when
+`DEDUP_IMPLEMENTED` is `0`.
+
+---
+
+## 12. Acceptance criteria
+
+- [ ] Both DHT11 sensors produce valid readings (sketches 01 and 02)
+- [ ] Board 1 is **not** connected to the Wi-Fi access point — `Wi-Fi association: none`
+- [ ] Board 1 sends readings over ESP-NOW — `send to ... : OK`
+- [ ] Board 2 receives them — `ESP-NOW rx from ...`, `received=` climbing
+- [ ] Board 2 deduplicates — `DUPLICATE rejected`, `duplicates=` climbing
+- [ ] Board 2 also reads its own sensor — `local_ok=yes`
+- [ ] Both readings appear in one JSON payload
+- [ ] ThingsBoard receives live telemetry
+- [ ] Serial logs clearly show node, gateway, ESP-NOW, Wi-Fi and MQTT status
+- [ ] Unplugging Board 1 flips `node1_online` to false after 20 s
+- [ ] Restarting Board 1 produces a new `boot_id` and does not break deduplication
+
+---
+
+## 13. Demo evidence checklist
+
+Capture these for the report. Each one maps to a specific claim.
+
+| Evidence | Proves |
+|---|---|
+| Photo of both breadboards, wires visible | wiring matches the tables, no board-to-board wire |
+| Board 1 serial: `01_...` readings | Board 1's sensor works |
+| Board 2 serial: `02_...` readings | Board 2's sensor works |
+| Board 2 serial: `03_...` station MAC | how the address was obtained, not guessed |
+| Board 2 serial: `ACTIVE 2.4 GHz CHANNEL = N` | channel is discovered, not assumed |
+| Board 1 serial: `channel requested=N actual=N` | the channel pin took effect |
+| Board 1 serial: `Wi-Fi association: none (by design)` | Board 1 has no AP connection |
+| Board 1 serial: `send to ... : OK` | link-layer ack, not a hopeful send |
+| Board 2 serial: `ESP-NOW rx from ...` | packets arrive and pass validation |
+| Board 2 serial: `DUPLICATE rejected` | dedup works (use `SEND_DUPLICATE_FOR_DEMO`) |
+| Board 2 serial: full `MQTT published` JSON line | both sensors in one payload |
+| ThingsBoard **Latest telemetry** screenshot | cloud ingest works |
+| ThingsBoard dashboard: both temperatures, one chart | edge aggregation, visually |
+| Board 2 serial with Board 1 unplugged 20 s+ | `node1_online:false`, stale detection |
+| Board 2 serial after Board 1 restart | new `boot_id`, no duplicate flood |
+
+For the report, describe the topology as a **two-node ESP-NOW prototype with a mesh-ready
+packet design**. Say plainly that multi-hop forwarding is designed for but not demonstrated,
+because two radios cannot demonstrate it. Naming that limit yourself is worth more than
+hoping nobody asks.
+
+---
+
+## 14. Values you must fill in by hand
+
+Nothing real is hard-coded anywhere in this project. Four values are yours:
+
+| # | Where | Value | Comes from |
+|---|---|---|---|
+| 1 | `05_.../secrets.h` | `WIFI_SSID` | your 2.4 GHz network |
+| 2 | `05_.../secrets.h` | `WIFI_USE_ENTERPRISE` | `0` for a hotspot or home router, `1` for eduroam |
+| 3 | `05_.../secrets.h` | `WIFI_PASSWORD` *or* the three `WIFI_EAP_*` values | depending on the line above |
+| 4 | `05_.../secrets.h` | `MQTT_HOST` | `thingsboard.cloud`, or your host |
+| 5 | `05_.../secrets.h` | `THINGSBOARD_ACCESS_TOKEN` | ThingsBoard device → Manage credentials |
+| 6 | `04_....ino` | `GATEWAY_MAC[6]` | printed by sketch 03 on Board 2 |
+| 7 | `04_....ino` | `ESPNOW_CHANNEL` | printed by sketch 05 on Board 2 |
+
+Both sketch-04 values are printed in paste-ready form by the sketches that discover them.
+Use the printed lines rather than retyping hex.
