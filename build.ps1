@@ -139,3 +139,74 @@ function Read-SerialFor {
   if ($NoReset) {
     Write-Host "    (attaching without reset, board keeps running)" -ForegroundColor DarkGray
   } else {
+    $sp.RtsEnable = $true
+    Start-Sleep -Milliseconds 120
+    $sp.RtsEnable = $false
+  }
+
+  $lines    = 0
+  $deadline = (Get-Date).AddSeconds($DurationSeconds)
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $line = $sp.ReadLine()
+      Write-Output $line.TrimEnd()
+      $lines++
+    } catch {
+      # ReadTimeout expiring is the normal idle case, not an error.
+    }
+  }
+
+  $sp.Close()
+  $sp.Dispose()
+
+  Write-Host ""
+  Write-Host "==> $lines line(s) captured" -ForegroundColor Cyan
+  if ($lines -eq 0) {
+    Write-Host "No output. Check the baud rate is $BaudRate and that a sketch is flashed." -ForegroundColor Yellow
+  }
+}
+
+# ---------------------------------------------------------------------------
+
+if ($Ports) {
+  Write-Host "==> attached boards" -ForegroundColor Cyan
+  & $Cli board list
+  Write-Host ""
+  Write-Host "==> COM ports known to Windows" -ForegroundColor Cyan
+  $names = [System.IO.Ports.SerialPort]::GetPortNames()
+  if ($names.Count -eq 0) {
+    Write-Host "  none. If a board is plugged in, the USB-serial driver is missing." -ForegroundColor Yellow
+    Write-Host "  Check Device Manager for an unknown device, then install the CH340 or CP2102 driver."
+  } else {
+    $names | ForEach-Object { Write-Host "  $_" }
+  }
+  exit 0
+}
+
+if (-not $All -and -not $Sketch -and -not $Monitor) {
+  Write-Host "Nothing to do. Try:" -ForegroundColor Yellow
+  Write-Host "  .\build.ps1 -Ports"
+  Write-Host "  .\build.ps1 -All"
+  Write-Host "  .\build.ps1 -Sketch 01 -Upload -Monitor -Port COM3"
+  exit 1
+}
+
+if ($All) {
+  Get-AllSketchDirs | ForEach-Object { Invoke-CompileDir $_.FullName }
+} elseif ($Sketch) {
+  $dir = Resolve-SketchDir $Sketch
+  Invoke-CompileDir $dir
+  if ($Upload -and $script:failures -eq 0) { Invoke-UploadDir $dir $Port }
+}
+
+if ($Monitor -and $script:failures -eq 0) {
+  Read-SerialFor $Port $Baud $Seconds
+}
+
+Write-Host ""
+if ($script:failures -eq 0) {
+  Write-Host "All steps succeeded." -ForegroundColor Green
+  exit 0
+}
+Write-Host "$($script:failures) step(s) failed." -ForegroundColor Red
+exit 1
