@@ -174,3 +174,92 @@ static remote_state_t node1State = { false, 0, 0 };
 // ===========================================================================
 // Duplicate detection
 // ===========================================================================
+//
+// Strategy: strict last-sequence-wins. ESP-NOW unicast is acknowledged at the
+// link layer and does not reorder in a two-radio link, so anything at or below
+// the highest sequence number already accepted in this session is a
+// retransmission rather than a late arrival. A sliding window would tolerate
+// reordering, but nothing here reorders, and the extra state would be solving a
+// problem this link does not have.
+//
+// The boot_id branch is the part that is not optional. Board 1 randomises
+// boot_id on every power-up and restarts its sequence numbering at 1. Without
+// that branch, restarting Board 1 would make every subsequent packet look like
+// a replay of something already seen, and the node would never come back.
+//
+// Called only from processReceivedPackets() on the Arduino task, so node1State
+// needs no locking.
+static bool isDuplicate(const mesh_packet_t &pkt) {
+  if (!node1State.seen || node1State.boot_id != pkt.boot_id) {
+    // First packet ever, or Board 1 rebooted. Either way this is a new session
+    // and its sequence numbering starts fresh, so accept and rebase.
+    node1State.seen     = true;
+    node1State.boot_id  = pkt.boot_id;
+    node1State.last_seq = pkt.seq;
+    return false;
+  }
+
+  if (pkt.seq <= node1State.last_seq) {
+    return true;  // already seen this sequence number in this session
+  }
+
+  // A jump forward is a gap, not a duplicate: those packets were lost, not
+  // repeated. Accept and move the baseline up.
+  node1State.last_seq = pkt.seq;
+  return false;
+}
+
+// ===========================================================================
+// ESP-NOW
+// ===========================================================================
+
+static void macToString(const uint8_t *mac, char *out, size_t outLen) {
+  snprintf(out, outLen, "%02X:%02X:%02X:%02X:%02X:%02X",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+// Full validation of a raw ESP-NOW frame. Cheap, allocation-free, and safe to
+// run inside the receive callback.
+static bool validatePacket(const uint8_t *data, int len, mesh_packet_t &out) {
+  if (data == nullptr) {
+    return false;
+  }
+  // Exact length, not "at least". A short frame would read past the buffer and a
+  // long one means the sender is speaking a different protocol.
+  if (len != (int)sizeof(mesh_packet_t)) {
+    return false;
+  }
+  memcpy(&out, data, sizeof(out));
+
+  if (out.version  != PROTO_VERSION)   return false;
+  if (out.msg_type != MSG_SENSOR_DATA) return false;
+  if (out.dst_id   != ROOT_ID)         return false;
+  if (out.src_id   != NODE_ID)         return false;
+
+  if (isnan(out.temperature_c) || isnan(out.humidity_pct)) return false;
+  if (out.temperature_c < TEMP_MIN_C  || out.temperature_c > TEMP_MAX_C)  return false;
+  if (out.humidity_pct  < HUM_MIN_PCT || out.humidity_pct  > HUM_MAX_PCT) return false;
+
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// ESP-NOW receive callback
+//
+// IMPORTANT: this signature is specific to the installed core. arduino-esp32
+// 3.3.x is built on ESP-IDF 5.5, where the sender MAC arrives inside
+// esp_now_recv_info_t rather than as a bare uint8_t pointer. Older tutorials use
+// the old form and will not compile against this core.
+//
+// This runs in the Wi-Fi task. It validates, copies, and hands off. No MQTT, no
+// sensor reads, no delays, no Serial output: blocking here starves the Wi-Fi
+// stack, drops subsequent frames, and can trip the task watchdog.
+// ---------------------------------------------------------------------------
+static void onEspNowRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+  rx_item_t item;
+
+  if (!validatePacket(data, len, item.pkt)) {
+    rxInvalidCount++;
+    return;
+  }
+
