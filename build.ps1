@@ -69,3 +69,73 @@ function Resolve-SketchDir {
 function Invoke-CompileDir {
   param([string]$Dir)
   Write-Host ""
+  Write-Host "==> compile $(Split-Path $Dir -Leaf)" -ForegroundColor Cyan
+  & $Cli compile --fqbn $Fqbn $Dir
+  if ($LASTEXITCODE -ne 0) {
+    $script:failures++
+    Write-Host "    FAILED" -ForegroundColor Red
+  } else {
+    Write-Host "    OK" -ForegroundColor Green
+  }
+}
+
+function Invoke-UploadDir {
+  param([string]$Dir, [string]$SerialPort)
+  if (-not $SerialPort) {
+    Write-Host "-Upload needs -Port, for example -Port COM3. Run -Ports to find it." -ForegroundColor Red
+    exit 1
+  }
+  $target = $Fqbn
+  if ($UploadSpeed -gt 0) { $target = "$Fqbn`:UploadSpeed=$UploadSpeed" }
+
+  Write-Host ""
+  Write-Host "==> upload $(Split-Path $Dir -Leaf) to $SerialPort" -ForegroundColor Cyan
+  & $Cli upload -p $SerialPort --fqbn $target $Dir
+  if ($LASTEXITCODE -ne 0) {
+    $script:failures++
+    Write-Host "    UPLOAD FAILED" -ForegroundColor Red
+    Write-Host "    If it stalled on 'Connecting...', hold the BOOT button while it retries."
+    Write-Host "    If it fails partway through, retry with -UploadSpeed 115200."
+  } else {
+    Write-Host "    UPLOADED" -ForegroundColor Green
+  }
+}
+
+function Read-SerialFor {
+  param([string]$SerialPort, [int]$BaudRate, [int]$DurationSeconds)
+  if (-not $SerialPort) {
+    Write-Host "-Monitor needs -Port, for example -Port COM3." -ForegroundColor Red
+    exit 1
+  }
+
+  # COM10 and above need the extended device path to open reliably.
+  $devicePath = $SerialPort
+  if ($SerialPort -match '^COM\d{2,}$') { $devicePath = "\\.\$SerialPort" }
+
+  Write-Host ""
+  Write-Host "==> reading $SerialPort at $BaudRate for $DurationSeconds s" -ForegroundColor Cyan
+
+  $sp = New-Object System.IO.Ports.SerialPort $devicePath, $BaudRate, ([System.IO.Ports.Parity]::None), 8, ([System.IO.Ports.StopBits]::One)
+  $sp.ReadTimeout = 400
+  $sp.NewLine = "`n"
+
+  # DTR stays de-asserted so GPIO0 is left high and the board boots the sketch
+  # instead of dropping into the ROM bootloader. A short RTS pulse drives EN low,
+  # which resets the board, so the startup banner is captured rather than missed.
+  $sp.DtrEnable = $false
+  $sp.RtsEnable = $false
+
+  try {
+    $sp.Open()
+  } catch {
+    Write-Host "Could not open $SerialPort : $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Close any Serial Monitor that already has the port open." -ForegroundColor Yellow
+    exit 1
+  }
+
+  # -NoReset attaches to a board that is already running, leaving its state
+  # intact. Needed when the thing being observed is accumulated state -- node
+  # liveness, sequence numbers, counters -- that a reset would erase.
+  if ($NoReset) {
+    Write-Host "    (attaching without reset, board keeps running)" -ForegroundColor DarkGray
+  } else {
