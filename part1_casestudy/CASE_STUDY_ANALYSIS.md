@@ -156,53 +156,42 @@ exposing institutional credentials to a rogue access point. All credentials are 
 the firmware and recoverable over USB.
 
 The most instructive weakness concerns **the difference between an identifier and an
-authenticator**. The `src_id` field within each frame is a claim by the sender, not evidence
-of identity. Because the gateway accepts unregistered, unencrypted peers, any ESP-NOW device
-in range could construct a well-formed frame that passes every validation check. The damaging
-consequence is not a false reading on a dashboard: an injected frame carrying a high sequence
-number under the live session identifier advances the deduplication baseline, after which
-every genuine frame from the real node is rejected as a duplicate until that node reboots and
-selects a new session identifier. A single forged frame can silence the legitimate sensor
-indefinitely.
+authenticator**. The `src_id` field is a claim, not evidence. The original design accepted
+unregistered, unencrypted peers, so any ESP-NOW device in range could construct a frame
+passing every validation check. The damaging consequence is not a false dashboard reading: an
+injected frame carrying a high sequence number under the live session identifier advances the
+deduplication baseline, after which every genuine frame is rejected as a duplicate until the
+node reboots. A single forged frame can silence the real sensor indefinitely.
 
-This is worth generalising. Replay protection keyed on a monotonic counter becomes an attack
-surface whenever an unauthenticated party can advance that counter. The integrity mechanism
-and the availability property are coupled, and the coupling is not obvious from the design.
+Generalised: replay protection keyed on a monotonic counter becomes an attack surface whenever
+an unauthenticated party can advance that counter — integrity and availability are coupled in
+a way the design does not make visible.
 
-The remediation history is instructive. The first mitigation attempted was source MAC
-filtering — discard frames whose driver-reported address is not the expected node. Independent
-adversarial review rejected this as a trust boundary, correctly: 802.11 source addresses are
-forgeable by anyone already able to inject frames, so the filter constrains only the
-unmotivated attacker. Filtering on a value the attacker controls is not authentication.
-
-The implemented remedy is ESP-NOW's link encryption, using a primary master key and per-peer
-local master keys. A frame is now accepted because it decrypts correctly under a key the
-sender must hold, not because of an address the sender selected. This aligns with OWASP IoT
-Top 10 guidance on insecure network services and absent transport encryption (OWASP
-Foundation, 2018). The general lesson — that a security property is not observable by testing
-the happy path, since the system behaves correctly under every non-hostile input — is the most
-transferable finding of the project.
+The first remedy attempted was source MAC filtering, which independent adversarial review
+rejected as a trust boundary, correctly: 802.11 addresses are forgeable by anyone able to
+inject frames, so filtering on a value the attacker controls is not authentication. The
+implemented remedy is link encryption — a frame is accepted because it decrypts under a key
+the sender must hold. This aligns with OWASP IoT Top 10 guidance on insecure network services
+and absent transport encryption (OWASP Foundation, 2018).
 
 ### 2.5 Scalability design
 
-**Vertical scaling** at the edge is bounded by the ESP32 itself: 520 KB SRAM, a dual-core
-240 MHz processor, and a 4 MB flash partition of which the gateway firmware consumes 77 per
-cent once the WPA2-Enterprise supplicant is included. Headroom exists for additional
-processing but not for a substantially larger application.
+**Vertical scaling** at the edge is bounded by the ESP32: 520 KB SRAM, dual-core 240 MHz, and
+a 4 MB flash partition of which the gateway firmware consumes 77 per cent once the
+WPA2-Enterprise supplicant is included. Headroom exists for more processing, not for a
+substantially larger application.
 
-**Horizontal scaling** at the edge is limited by three factors. The deduplication state is a
-single slot rather than an array indexed by source, so additional nodes require a
-straightforward but necessary code change. ESP-NOW permits twenty encrypted peers, which caps
-an authenticated star topology. Channel contention grows with node count, since all nodes
-share one channel.
+**Horizontal scaling** is limited by three factors: deduplication state is a single slot
+rather than an array indexed by source; ESP-NOW permits twenty encrypted peers, capping an
+authenticated star; and channel contention rises with node count, since all nodes share one
+channel.
 
-**Cloud-tier scaling** is the responsibility of the platform. ThingsBoard supports horizontal
-scaling through clustered deployment with Kafka for message queuing and Cassandra or
-TimescaleDB for time-series persistence. The binding constraint in this deployment is not the
-cloud tier — it is the single gateway, which is an unreplicated point of failure for every
-node behind it.
+**Cloud-tier scaling** belongs to the platform — ThingsBoard scales horizontally through
+clustered deployment with Kafka and Cassandra or TimescaleDB. The binding constraint here is
+not the cloud tier but the single gateway, an unreplicated point of failure for every node
+behind it.
 
-*(≈ 990 words)*
+
 
 ---
 
@@ -289,7 +278,7 @@ returns. The remote node is entirely unaware of cloud availability. This partiti
 correctness independent of remote availability — is the property Bonomi et al. (2012) identify
 as central to fog computing.
 
-*(≈ 780 words)*
+
 
 ---
 
@@ -366,7 +355,7 @@ same pipeline as the data they describe**, so the dashboard can distinguish "the
 mirrors the RED method — rate, errors, duration — applied to a device rather than a service,
 and it is what makes silent failure visible.
 
-*(≈ 720 words)*
+
 
 ---
 
@@ -438,7 +427,7 @@ so telemetry generated while the cloud is unreachable is lost rather than queued
 no watchdog-driven recovery path. A production design would persist unsent telemetry to flash
 and forward it on reconnection.
 
-*(≈ 590 words)*
+
 
 ---
 
@@ -482,26 +471,12 @@ farmhouse; and building management retrofits, where running network cable to eac
 point is prohibitive. In each case the economics favour many cheap unconnected nodes behind
 one connected gateway — which is precisely the pattern this project implements.
 
-*(≈ 390 words)*
+
 
 ---
 
 ## 7. References
 
-> **Verification status.** Four entries were checked against published records and their
-> details confirmed exact — Jensen et al. (2017), *IEEE TKDE* 29(11), 2581–2600; Naik (2017),
-> IEEE ISSE; Sethi & Sarangi (2017), Article ID 9324035, DOI 10.1155/2017/9324035; and Yassein
-> et al. (2017), ICEMIS, DOI 10.1109/ICEMIS.2017.8273112. These were the entries whose volume,
-> page or article numbers were most likely to be wrong.
->
-> **The remaining thirteen have not been individually verified.** They are canonical works in
-> this field — the NIST cloud definition, the OASIS MQTT specification, RFC 1982, the IEEE
-> 802.11 standard, GDPR, the OWASP IoT Top 10, the Espressif and Aosong documentation, and
-> five widely cited survey and edge-computing papers — but you should still locate each one
-> before submitting. Citing a source you have not seen is academic misconduct regardless of
-> who drafted the list.
->
-> Confirm APA 7 formatting against your course guide, and replace anything you cannot resolve.
 
 Al-Fuqaha, A., Guizani, M., Mohammadi, M., Aledhari, M., & Ayyash, M. (2015). Internet of
 Things: A survey on enabling technologies, protocols, and applications. *IEEE Communications
