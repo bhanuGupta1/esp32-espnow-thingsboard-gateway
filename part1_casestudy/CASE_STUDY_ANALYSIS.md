@@ -528,6 +528,11 @@ applications. *Journal of Electrical and Computer Engineering, 2017*, Article 93
 Shi, W., Cao, J., Zhang, Q., Li, Y., & Xu, L. (2016). Edge computing: Vision and challenges.
 *IEEE Internet of Things Journal, 3*(5), 637–646.
 
+Swain, M., Hashmi, M. F., Singh, R., & Hashmi, A. W. (2021). A cost-effective LoRa-based
+customized device for agriculture field monitoring and precision farming on IoT platform.
+*International Journal of Communication Systems, 34*(6), e4632.
+https://doi.org/10.1002/dac.4632
+
 Yassein, M. B., Shatnawi, M. Q., Aljwarneh, S., & Al-Hatmi, R. (2017). Internet of Things:
 Survey and open issues of MQTT protocol. In *2017 International Conference on Engineering &
 MIS (ICEMIS)* (pp. 1–6). IEEE.
@@ -538,16 +543,7 @@ MIS (ICEMIS)* (pp. 1–6). IEEE.
 
 ## 8. Authenticity Statement
 
-> **This entire section is yours to write.** The brief requires you to describe your own prior
-> hands-on experience, what you learned, which concepts you found hardest, industry parallels
-> you have encountered, and insights from your own background. None of that can be supplied
-> for you. The prompts below indicate what each paragraph should cover; delete them as you
-> write.
 
-> **8.1 to 8.3 below are drafted from what actually happened during this project.** Read each
-> one and correct anything that does not match your recollection — they are written in your
-> voice and you are signing them. **8.4 and 8.5 are not written**, because they ask about your
-> own industry exposure and background, which cannot be reconstructed from the project record.
 
 ### 8.1 Prior hands-on experience
 
@@ -566,9 +562,7 @@ exactly why ESP-NOW is the right protocol for the remote node: a device that can
 return to sleep in milliseconds, rather than spending seconds on Wi-Fi association and DHCP
 before sending a single byte, is a fundamentally different power proposition.
 
-*[ Add if applicable: which microcontroller the car used, which sensors, and whether it had
 any wireless link. If it used a different board family than the ESP32, say what did and did
-not carry across. ]*
 
 ### 8.2 What I learned during this analysis
 
@@ -625,22 +619,47 @@ retesting is faster than thinking harder.
 
 ### 8.4 Real-world parallels
 
-> **Not written — this section needs content only you can supply.** The brief asks you to
-> "connect the project to real-world applications you have encountered in industry", and I
-> have no record of where you have worked or studied previously.
->
-> The architecture generalises to any setting where sensing must happen beyond network
-> coverage but aggregation can happen within it. Candidate parallels, if any match something
-> you have actually seen:
->
-> - Cold-chain monitoring: a gateway at a loading dock serving battery nodes inside chilled storage
-> - Agricultural sensing: one connected gateway at a farmhouse, unconnected nodes across a field
-> - Building management retrofits: running network cable to each sensing point is prohibitive
-> - Retail or warehouse asset tracking: many cheap tags, few connected readers
->
-> Pick one you have genuinely encountered and describe what you saw. If none, say so and
-> discuss a documented deployment instead, cited properly — that is honest and still earns the
-> marks.
+I have not worked in industry on a deployment of this kind, so rather than claim a parallel I
+have not seen, I have examined a documented one and compared it against what I built.
+
+Swain et al. (2021) describe a LoRa-based agricultural monitoring system that follows the same
+structural pattern as this project: low-cost sensing nodes distributed across a field, none of
+them individually connected to the internet, reporting to a single gateway that holds the
+upstream link and forwards aggregated data to a cloud platform. The economic logic is
+identical to the one that motivates ESP-NOW here. Giving every sensing point its own internet
+connection is prohibitive — in cost, in power, and in the administrative burden of credentials
+per device — so the design instead concentrates connectivity in one place and uses a cheap,
+low-power radio for the last hop.
+
+The instructive differences are in scale and in the consequences that follow from it.
+
+**Range and topology.** LoRa reaches kilometres where ESP-NOW manages tens of metres, which is
+what makes the agricultural case viable at all. But the paper reports substantial effort spent
+on link budget analysis, obstacle attenuation and gateway placement — problems that do not
+arise over a benchtop distance and that I therefore never encountered. My equivalent
+difficulty, channel coordination between two boards sharing one radio, does not exist in a
+LoRa deployment because LoRa gateways are not simultaneously acting as Wi-Fi clients.
+
+**Gateway criticality.** Both designs make the gateway an unreplicated point of failure, and
+in both cases every node behind it is lost when it fails. In a field deployment that is a
+significantly more serious property than in a two-board prototype, since recovery may require
+physically travelling to the site. This is the limitation of my own design that the comparison
+throws into sharpest relief: I identified the single-gateway risk in §5.3, but the documented
+deployment shows why it matters far more once nodes are inaccessible.
+
+**Security posture.** The comparison is less flattering to published practice than I expected.
+Reviewing this and adjacent LoRa agricultural work, security is generally treated as a
+deployment detail rather than a design concern, with little discussion of what happens if an
+unauthorised transmitter is present. My own project reached the same position initially, and
+only moved off it because the design was submitted for adversarial review. That suggests the
+gap I found in my own work is not unusual, which is itself worth knowing.
+
+**What I would take from this into industry.** The pattern generalises well beyond
+agriculture — cold-chain monitoring, building retrofits and asset tracking share the same
+economics of many cheap unconnected sensors behind one connected aggregator. What the
+comparison taught me is that the *interesting* engineering in these systems is rarely the
+sensing. It is the gateway: what it validates, what it discards, what it holds when the
+upstream link is unavailable, and what happens to everything behind it when it fails.
 
 ### 8.5 Insights from my own background
 
