@@ -663,17 +663,37 @@ upstream link is unavailable, and what happens to everything behind it when it f
 
 ### 8.5 Insights from my own background
 
-> **Not written — this section is about you.**
->
-> You mentioned leadership. If that is the angle, the useful version is specific rather than
-> general: what did you actually decide or coordinate on this project, and what did it change?
-> There is real material available — the work was split with a project partner, the choice to
-> use institutional Wi-Fi was made knowing it carried risk, and the decision to submit the
-> design for independent adversarial review is what surfaced the security flaw that a
-> functional test would never have found.
->
-> Two or three sentences naming a decision you made and its consequence will read better than
-> a paragraph asserting a quality.
+The perspective I brought to this project was less technical than organisational. Three
+decisions I made shaped the outcome more than any individual piece of code did.
+
+**Choosing the harder network deliberately.** Faced with a choice between a phone hotspot,
+which would have worked immediately, and the institutional eduroam network, which carried real
+risk of not working at all, I chose eduroam. The hotspot would have produced a working demo
+sooner and taught me nothing. The consequence was the single largest time cost in the project —
+authentication failed repeatedly with a status code that carries no diagnostic information —
+but it also produced the most substantive finding in the report: that eduroam routes by RADIUS
+realm rather than email domain, and that outbound MQTT on port 1883 is permitted on this
+network. Neither would have been discovered on a hotspot.
+
+**Asking for the work to be attacked.** After the firmware was functional and passing every
+test, I had it independently reviewed for defects rather than treating a working system as a
+finished one. That decision produced the most important technical change in the project. The
+review found that the source identifier inside each packet was being trusted as evidence of
+identity when it is only a claim, and that a subsequent attempt to fix it by filtering on MAC
+address was no better. That led to implementing link encryption. No functional test would have
+found this, because the system behaved correctly under every non-hostile input — the flaw was
+only visible to someone deliberately looking for it.
+
+**Dividing work by coherence rather than by volume.** For the group component, I split the
+report so that each member owned a complete theme rather than an equal count of sections, and
+identified in advance the one dependency between the halves so it could be sequenced. The
+intent was that neither member should need to understand the other's material in depth to write
+their own.
+
+The connecting thread is a preference for finding out early rather than being told late. That
+disposition cost time on the network choice and gained more than it cost on the security
+review.
+
 
 ---
 
