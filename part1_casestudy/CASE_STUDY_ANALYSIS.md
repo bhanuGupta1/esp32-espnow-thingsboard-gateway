@@ -97,54 +97,47 @@ message type, source and destination identifiers, a random per-boot session iden
 sequence number, time-to-live and hop-count fields, two IEEE-754 floats and the sender's
 uptime. `#pragma pack(1)` suppresses padding so the layout is deterministic on both boards.
 
-**Transmission.** ESP-NOW carries the frame as a unicast to the gateway's station MAC address.
-The protocol operates directly above the 802.11 MAC layer with no IP stack, no DHCP and no
-broker, and provides link-layer acknowledgement — the sender learns whether the frame was
-received, not merely whether it was queued.
+**Transmission.** ESP-NOW unicasts the frame to the gateway's station MAC. It operates
+directly above the 802.11 MAC layer with no IP stack, no DHCP and no broker, and provides
+link-layer acknowledgement — the sender learns whether the frame was *received*, not merely
+whether it was queued.
 
-**Validation.** Frames are first decrypted by the radio driver using the peer's local master
-key; anything that fails to decrypt is discarded before application code runs. The gateway
-then checks the source MAC against the expected node address and verifies exact frame length,
-protocol version, message type, addressing fields, numeric finiteness and plausible sensor
-ranges. Failures are counted and discarded rather than silently dropped, so a sustained attack
-or a protocol mismatch becomes visible in the counters rather than presenting as inexplicable
-data.
+**Validation.** Frames are decrypted by the radio driver first; anything failing to decrypt is
+discarded before application code runs. The gateway then verifies source MAC, exact frame
+length, version, message type, addressing, numeric finiteness and plausible ranges. Failures
+are counted rather than silently dropped, so a protocol mismatch or a sustained attack appears
+in the counters instead of as inexplicable data.
 
 **Deduplication.** Accepted frames are tested against the tuple (source, boot identifier,
-sequence). Anything not newer than the highest sequence already accepted within the current
-session is rejected as a duplicate.
+sequence); anything not newer than the highest already accepted in the session is rejected.
 
-**Aggregation and publication.** Local and remote readings are merged into a single JSON
-document and published to `v1/devices/me/telemetry` every ten seconds.
+**Aggregation and publication.** Local and remote readings are merged into one JSON document
+and published every ten seconds.
 
-The architecturally interesting property is where data is *discarded*. Invalid and duplicate
-frames never leave the gateway, and readings are held locally between publishes. Two frames
-every five seconds become one publish every ten — a reduction in both message count and total
-bytes reaching the cloud, achieved by processing at the edge.
+The architecturally significant property is where data is *discarded*. Invalid and duplicate
+frames never leave the gateway, and readings are held locally between publishes, so two frames
+every five seconds become one publish every ten — a reduction in both message count and bytes
+reaching the cloud, achieved entirely by processing at the edge.
 
 ### 2.3 Protocol standards
 
 Two protocols operate in the system, selected for different constraints.
 
 **ESP-NOW** is a proprietary Espressif protocol built on the 802.11 vendor-specific action
-frame (Espressif Systems, 2024). Frames carry up to 250 bytes of payload. Because there is no
-association, no DHCP lease and no connection state, a node can wake, transmit and sleep in a
-few milliseconds, against the seconds required for Wi-Fi association and DHCP. For
-battery-powered sensing this difference is decisive. The costs are equally clear: no routing,
-no internet reachability, and a peer table limited to twenty encrypted peers.
+frame (Espressif Systems, 2024), carrying up to 250 bytes. With no association, no DHCP lease
+and no connection state, a node can wake, transmit and sleep in milliseconds against the
+seconds Wi-Fi association requires — decisive for battery-powered sensing. The costs are no
+routing, no internet reachability, and a twenty-peer encrypted table.
 
-**MQTT** carries telemetry to the cloud. It is a publish-subscribe protocol over TCP,
-standardised by OASIS (Banks et al., 2019), designed for constrained devices and unreliable
-networks. Its header overhead of two bytes for small messages compares favourably with HTTP,
-and comparative studies consistently find lower bandwidth consumption and latency than
-request-response alternatives under equivalent conditions (Naik, 2017; Yassein et al., 2017).
-The implementation uses QoS 0, which is appropriate here: telemetry is periodic and a lost
-sample is superseded within ten seconds, so the additional round trips of QoS 1 would buy
-little.
+**MQTT** carries telemetry to the cloud: publish-subscribe over TCP, standardised by OASIS
+(Banks et al., 2019) for constrained devices and unreliable networks. Its two-byte header
+overhead for small messages compares favourably with HTTP, and comparative studies find lower
+bandwidth and latency than request-response alternatives (Naik, 2017; Yassein et al., 2017).
+QoS 0 is appropriate here: telemetry is periodic and a lost sample is superseded within ten
+seconds, so QoS 1's extra round trips would buy little.
 
-The protocol boundary at the gateway is the architectural point of interest. The gateway is
-the only component that speaks both, and it is therefore the only component requiring
-credentials for either network.
+The protocol boundary at the gateway is the architectural point of interest — it is the only
+component speaking both, and therefore the only one requiring credentials for either network.
 
 ### 2.4 Security framework
 
@@ -152,19 +145,15 @@ credentials for either network.
 
 **Figure 3** — Security model: trust boundaries, implemented controls, residual exposure.
 
-The system implements four controls and leaves four significant exposures.
-
-**Implemented.** ESP-NOW link encryption using a primary master key and a per-peer local master
-key provides both confidentiality and sender authentication on the radio leg. Structural and
-plausibility validation rejects malformed frames. Replay rejection through the sequence
-mechanism discards captured frames retransmitted later. Source MAC filtering is retained as
-defence in depth. Credentials are excluded from version control.
+**Implemented.** ESP-NOW link encryption using a primary master key and per-peer local master
+key, providing confidentiality and sender authentication on the radio leg; structural and
+plausibility validation; replay rejection through the sequence mechanism; source MAC filtering
+as defence in depth; and credentials excluded from version control.
 
 **Not implemented.** MQTT runs without TLS, so the access token traverses the network in clear
-text on every connection. The WPA2-Enterprise configuration does not validate the RADIUS server
-certificate, exposing institutional credentials to a rogue access point. All credentials —
-Wi-Fi, cloud token and the ESP-NOW keys — are compiled into the firmware image and are
-recoverable over USB.
+text. The WPA2-Enterprise configuration does not validate the RADIUS server certificate,
+exposing institutional credentials to a rogue access point. All credentials are compiled into
+the firmware and recoverable over USB.
 
 The most instructive weakness concerns **the difference between an identifier and an
 authenticator**. The `src_id` field within each frame is a claim by the sender, not evidence
