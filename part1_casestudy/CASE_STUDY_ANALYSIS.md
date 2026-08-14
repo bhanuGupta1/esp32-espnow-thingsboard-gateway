@@ -12,25 +12,6 @@
 
 ---
 
-> **BEFORE SUBMITTING — read this and delete it.**
->
-> Three things in this document are yours and cannot be supplied for you:
->
-> 1. **Every passage marked `[ AUTHENTICITY — … ]`.** The brief has a section titled
->    *Authenticity Requirements* asking for your own prior hands-on experience, what you
->    learned, which concepts you found hardest, and insights from your own background. Those
->    are statements about you. Write them yourself.
-> 2. **Verify every reference in §7.** They are drawn from standard, well-known literature in
->    this field, but you must locate and check each one before submitting. Citing a source you
->    have not seen is academic misconduct regardless of who drafted the list.
-> 3. **The AI disclosure.** The brief requires it and directs you to the Responsible Use of AI
->    guidelines. Follow them exactly.
->
-> This is an **individual** assessment (40%). Your project partner cannot write it for you and
-> you cannot write theirs.
-
----
-
 ## 1. Executive Summary
 
 Project 1 specifies a two-board ESP32 sensor network in which one node samples environmental
@@ -49,30 +30,25 @@ rather than one the designer selects. This single fact determines the commission
 node's deliberate refusal to associate with any access point, and the principal fragility of
 the deployment.
 
-The cloud tier uses ThingsBoard, a Platform-as-a-Service offering that supplies device
-registry, time-series ingestion, a rule engine and dashboards without requiring the developer
-to provision compute or storage. Telemetry travels as JSON over MQTT on port 1883, with a
-per-device access token presented as the MQTT username.
+The cloud tier uses ThingsBoard, a Platform-as-a-Service offering supplying device registry,
+time-series ingestion, a rule engine and dashboards without the developer provisioning compute
+or storage. Telemetry travels as JSON over MQTT on port 1883, authenticated by a per-device
+access token presented as the MQTT username.
 
-The principal findings are three. First, edge aggregation delivers a material reduction in
-cloud traffic: two 26-byte frames every five seconds are consolidated into one approximately
-230-byte publish every ten seconds, and the gateway continues to hold last-known values when
-the remote node falls silent. Second, the deduplication scheme — keyed on source identifier,
-a random per-boot session identifier, and a sequence number — correctly distinguishes a node
-restart from a replayed packet, which a naive sequence check cannot. Third, and most
-instructively, the initial design left the radio link unauthenticated. Because the sender
+Three findings are principal. First, edge aggregation materially reduces cloud traffic: two
+26-byte frames every five seconds become one 230-byte publish every ten, and the gateway holds
+last-known values when the remote node falls silent. Second, deduplication keyed on source
+identifier, a random per-boot session identifier and a sequence number correctly distinguishes
+a node restart from a replayed packet, which a naive sequence check cannot. Third, and most
+instructively, the initial design left the radio link unauthenticated: because the sender
 identifier inside each frame is a claim rather than proof, a forged frame carrying a high
 sequence number could advance the deduplication baseline and suppress all legitimate traffic
-from the genuine node until it rebooted — a denial of service achieved through the integrity
-mechanism itself. The link is now encrypted with a pre-shared key pair, so a frame is accepted
-because it decrypts under a key the sender must hold rather than because of an address the
-sender chose.
+until the node rebooted — a denial of service achieved through the integrity mechanism itself.
+The link is now encrypted with a pre-shared key pair, so a frame is accepted because it
+decrypts under a key the sender must hold.
 
-The remaining recommendations concern the cloud leg and credential handling: TLS transport for
-MQTT in place of plain port 1883, validation of the authentication server certificate, and
-runtime credential provisioning rather than compile-time embedding.
-
-*(≈ 390 words)*
+Remaining recommendations concern the cloud leg and credential handling: TLS for MQTT,
+validation of the authentication server certificate, and runtime credential provisioning.
 
 ---
 
@@ -93,19 +69,17 @@ service exhibits on-demand self-service through the device registry, broad netwo
 MQTT and HTTP endpoints, resource pooling across tenants, and measured service through
 per-device quotas.
 
-The alternative models are worth stating to justify the choice. **Infrastructure as a Service**
-— provisioning a virtual machine and installing Mosquitto, InfluxDB and Grafana — would offer
-greater control over data residency and retention, at the cost of operating system patching,
-broker configuration and backup management. For a two-device prototype this is disproportionate.
-**Software as a Service** offerings such as Blynk or Arduino IoT Cloud would reduce integration
-work further but constrain the telemetry schema and the rule logic. PaaS occupies the useful
-middle position: the schema is unconstrained, the rule engine is programmable, and none of the
-underlying infrastructure is the developer's responsibility.
+The alternatives justify the choice. **IaaS** — a virtual machine running Mosquitto, InfluxDB
+and Grafana — would give greater control over data residency and retention, at the cost of OS
+patching, broker configuration and backups; disproportionate for a two-device prototype.
+**SaaS** offerings such as Blynk would reduce integration work further but constrain the
+telemetry schema and rule logic. PaaS occupies the useful middle: unconstrained schema,
+programmable rules, no infrastructure responsibility.
 
-A significant architectural consequence of PaaS is **tenant isolation**. Devices authenticate
-into a tenant boundary, and telemetry from one tenant is not visible to another. The security
-of that boundary rests entirely on the confidentiality of the device access token — which, as
-§2.4 discusses, this implementation does not protect adequately.
+A significant consequence of PaaS is **tenant isolation**. Devices authenticate into a tenant
+boundary and telemetry does not cross it. That boundary rests entirely on the confidentiality
+of the device access token — which, as §2.4 notes, this implementation does not protect
+adequately.
 
 ### 2.2 Data flow architecture
 
@@ -115,15 +89,13 @@ of that boundary rests entirely on the confidentiality of the device access toke
 
 The pipeline has six stages.
 
-**Acquisition.** Each DHT11 is sampled over a single-wire bit-banged protocol. The device
-requires a minimum interval of one second between reads; the implementation uses two seconds
-locally and five seconds on the transmitting node.
+**Acquisition.** Each DHT11 is sampled over a single-wire bit-banged protocol, which requires
+a minimum of one second between reads.
 
-**Encoding.** Readings are packed into a 26-byte structure containing a protocol version,
+**Encoding.** Readings are packed into a 26-byte structure carrying a protocol version,
 message type, source and destination identifiers, a random per-boot session identifier, a
-sequence number, time-to-live and hop-count fields, two IEEE-754 single-precision floats, and
-the sender's uptime. `#pragma pack(1)` suppresses compiler padding so the layout is
-deterministic across both boards.
+sequence number, time-to-live and hop-count fields, two IEEE-754 floats and the sender's
+uptime. `#pragma pack(1)` suppresses padding so the layout is deterministic on both boards.
 
 **Transmission.** ESP-NOW carries the frame as a unicast to the gateway's station MAC address.
 The protocol operates directly above the 802.11 MAC layer with no IP stack, no DHCP and no
