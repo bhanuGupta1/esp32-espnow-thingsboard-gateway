@@ -76,3 +76,82 @@ control widgets proves the link is bidirectional.
 | Field | Value |
 |---|---|
 | Widget | **RPC button** (Control widgets bundle) |
+| Target device | `P1 Gateway` |
+| Method | `getStatus` |
+| Params | *(leave empty)* |
+
+Returns liveness, counters, queue depth, current interval and radio channel. Useful in the
+demo because it proves the device answers, not just speaks.
+
+### Widget 2 — RPC button: `setPublishInterval`
+
+Create two buttons rather than a text field — faster and less error-prone to demonstrate.
+
+| Button | Method | Params |
+|---|---|---|
+| "Fast (2 s)" | `setPublishInterval` | `2000` |
+| "Normal (10 s)" | `setPublishInterval` | `10000` |
+
+Press "Fast" during the demo and the telemetry cadence visibly changes on the chart within
+seconds. That is the single most convincing thing you can show about cloud control.
+
+**Also worth demonstrating:** send `1000`. The device **rejects** it and replies with the valid
+range, because the minimum is 2000 ms. Showing a rejected command is better evidence of
+thought than showing an accepted one — it proves the device validates input rather than obeying
+blindly.
+
+### Widget 3 — RPC button: `resetCounters`
+
+| Field | Value |
+|---|---|
+| Method | `resetCounters` |
+| Params | *(empty)* |
+
+Zeroes the diagnostic counters without a reboot. Handy immediately before the demo so the
+numbers start clean.
+
+---
+
+## 3. Dashboard additions
+
+Beyond the two existing charts, four widgets are worth adding:
+
+| Widget | Keys | Why |
+|---|---|---|
+| **Alarm table** | — | Shows the rule engine working. Put it prominently. |
+| LED indicator | `node1_online` | Red/green, instantly readable |
+| LED indicator | `gateway_sensor_ok` | Distinguishes sensor fault from node loss |
+| Card / label | `buffered_now`, `dropped_total`, `rpc_handled` | Operational metrics beside the data |
+
+The alarm table is the important one. It is visual proof of cloud-side logic rather than
+cloud-side storage.
+
+---
+
+## 4. Suggested demo sequence
+
+Slots into `DEMO_PLAN.md` between Act 5 (cloud) and Act 6 (limits):
+
+1. Show the dashboard with both temperature traces — the existing content
+2. Press **getStatus** — device replies with live counters
+3. Press **Fast (2 s)** — watch the chart cadence change
+4. Send `1000` — device **rejects** it, states the valid range
+5. Unplug Board 1 — after 20 s the **alarm raises itself**
+6. Plug it back in — alarm **clears itself**
+7. Press **Normal (10 s)** to restore
+
+Steps 4 and 5 are the strongest. One shows input validation; the other shows the platform
+detecting a fault without a human watching.
+
+---
+
+## 5. Screenshots to capture for the portfolio
+
+- Alarm rules configuration page
+- Alarm table with `Node offline` **active** (Board 1 unplugged)
+- Same table showing it **cleared** (Board 1 restored)
+- RPC button widgets on the dashboard
+- An RPC response showing a **rejected** `setPublishInterval`
+- Latest telemetry showing the new keys (`buffered_now`, `rpc_handled`, `publish_interval_ms`)
+
+Six screenshots, and they evidence the Cloud domain far better than the telemetry charts alone.
