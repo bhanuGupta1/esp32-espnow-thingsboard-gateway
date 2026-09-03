@@ -61,3 +61,67 @@ def main():
 
         if not stripped:
             i += 1
+            continue
+
+        # Every rule in these documents separates a top-level section.
+        if stripped == "---":
+            doc.add_page_break()
+            i += 1
+            continue
+
+        if stripped.startswith("```"):
+            i += 1
+            buf = []
+            while i < n and not lines[i].strip().startswith("```"):
+                buf.append(lines[i])
+                i += 1
+            i += 1
+            para = doc.add_paragraph()
+            para.paragraph_format.left_indent = Inches(0.25)
+            para.paragraph_format.space_before = Pt(6)
+            para.paragraph_format.space_after = Pt(6)
+            run = para.add_run("\n".join(buf))
+            run.font.name = "Consolas"
+            run.font.size = Pt(8.5)
+            continue
+
+        img = re.match(r"!\[(.*?)\]\((.+?)\)", stripped)
+        if img:
+            rel = img.group(2)
+            path = os.path.join(BASE, rel.replace("/", os.sep))
+            if os.path.exists(path):
+                width = PHOTO_WIDTH if "photo_" in rel else SCREENSHOT_WIDTH
+                doc.add_picture(path, width=width)
+                doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            else:
+                doc.add_paragraph("[missing image: %s]" % rel)
+            i += 1
+            continue
+
+        head = re.match(r"^(#{1,4})\s+(.*)", stripped)
+        if head:
+            level = len(head.group(1))
+            doc.add_heading(head.group(2).replace("**", ""), level=min(level, 4))
+            i += 1
+            continue
+
+        if stripped.startswith("|") and i + 1 < n and \
+                re.match(r"^\|[\s:|-]+\|$", lines[i + 1].strip()):
+            header = [c.strip() for c in stripped.strip("|").split("|")]
+            i += 2
+            rows = []
+            while i < n and lines[i].strip().startswith("|"):
+                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            table = doc.add_table(rows=1, cols=len(header))
+            table.style = "Light Grid Accent 1"
+            table.alignment = WD_TABLE_ALIGNMENT.CENTER
+            for idx, cell_text in enumerate(header):
+                cell = table.rows[0].cells[idx]
+                cell.text = ""
+                add_runs(cell.paragraphs[0], cell_text)
+                for run in cell.paragraphs[0].runs:
+                    run.bold = True
+            for row in rows:
+                cells = table.add_row().cells
+                for idx in range(min(len(row), len(header))):
