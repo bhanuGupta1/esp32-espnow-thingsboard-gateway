@@ -63,6 +63,31 @@ static const uint32_t WIFI_BOOT_TIMEOUT_MS   = 30000;
 static const uint16_t MQTT_PORT  = 1883;
 static const char    *MQTT_TOPIC = "v1/devices/me/telemetry";
 
+// Server-to-device RPC. ThingsBoard publishes a command to
+// v1/devices/me/rpc/request/<id> and expects the reply on
+// v1/devices/me/rpc/response/<id>. Subscribing with a wildcard on the id is
+// what makes the link bidirectional rather than telemetry-only.
+static const char    *RPC_REQUEST_TOPIC = "v1/devices/me/rpc/request/+";
+static const char    *RPC_RESPONSE_BASE = "v1/devices/me/rpc/response/";
+
+// Publish interval is a runtime value rather than a constant, because the
+// setPublishInterval RPC changes it from the dashboard. Bounds exist so a
+// mistyped command cannot stop telemetry altogether or flood the broker.
+static const uint32_t PUBLISH_INTERVAL_MIN_MS = 2000;
+static const uint32_t PUBLISH_INTERVAL_MAX_MS = 300000;
+
+// Store-and-forward buffer.
+//
+// Without this, telemetry generated while the broker is unreachable is simply
+// discarded: the report previously listed that as a limitation. The buffer is
+// a fixed-size ring in RAM, so a long outage still loses the oldest samples,
+// but a short one - a Wi-Fi reconnect, a broker hiccup - now costs nothing.
+// Flash-backed storage would survive a reboot as well; RAM was chosen because
+// the failure this actually addresses is transient loss of connectivity, not
+// power loss.
+static const size_t   BUFFER_SLOTS      = 12;   // 12 x 10 s = 2 minutes of outage
+static const size_t   BUFFER_SLOT_BYTES = 288;
+
 // Plausibility bounds for incoming sensor values. Deliberately wider than the
 // DHT11's own rated range so a cold room or a dry day is not rejected as
 // corrupt. Tighten these if you want stricter validation.
@@ -173,12 +198,28 @@ static bool  localOk       = false;
 static float localT        = 0.0f;
 static float localH        = 0.0f;
 
-// Scheduling.
+// Scheduling. publishIntervalMs is not const - the setPublishInterval RPC
+// rewrites it at runtime.
+static uint32_t publishIntervalMs = PUBLISH_INTERVAL_MS;
 static uint32_t lastLocalReadMs = 0;
 static uint32_t lastPublishMs   = 0;
 static uint32_t lastWifiTryMs   = 0;
 static uint32_t lastMqttTryMs   = 0;
 static bool     wasWifiUp       = false;
+
+// Store-and-forward ring. head is the next slot to write; count is how many
+// slots hold unsent payloads. When the ring is full the oldest entry is
+// overwritten, which is the right trade for telemetry: recent readings matter
+// more than old ones, and a bounded buffer cannot exhaust memory.
+static char     bufferSlots[BUFFER_SLOTS][BUFFER_SLOT_BYTES];
+static size_t   bufferHead    = 0;
+static size_t   bufferCount   = 0;
+static uint32_t bufferedTotal = 0;  // lifetime count, published as telemetry
+static uint32_t droppedTotal  = 0;  // overwritten before they could be sent
+
+// RPC counters, published so the dashboard can show the link is bidirectional.
+static uint32_t rpcHandledCount = 0;
+static uint32_t rpcRejectedCount = 0;
 
 // ---------------------------------------------------------------------------
 // Duplicate detection state
@@ -579,6 +620,46 @@ static void ensureWifi() {
   // the local sensor for as long as the network stayed down.
   Serial.println("[GATEWAY] Wi-Fi down, attempting reconnect");
   WiFi.reconnect();
+}
+
+// ===========================================================================
+// Store-and-forward buffer
+// ===========================================================================
+
+// Queue a payload that could not be sent. Oldest is overwritten when full.
+static void bufferPayload(const char *payload) {
+  size_t len = strlen(payload);
+  if (len >= BUFFER_SLOT_BYTES) {
+    return;  // cannot store it; buildPayload already bounds this in practice
+  }
+  if (bufferCount == BUFFER_SLOTS) {
+    // Ring is full: the slot about to be written still holds an unsent
+    // payload, so record it as dropped rather than losing it silently.
+    droppedTotal++;
+    bufferCount--;
+  }
+  memcpy(bufferSlots[bufferHead], payload, len + 1);
+  bufferHead = (bufferHead + 1) % BUFFER_SLOTS;
+  bufferCount++;
+  bufferedTotal++;
+}
+
+// Send everything queued, oldest first. Called once the broker is reachable.
+// Stops at the first failure so ordering is preserved and nothing is lost.
+static void flushBuffer() {
+  if (bufferCount == 0 || !mqtt.connected()) {
+    return;
+  }
+  Serial.printf("[GATEWAY] flushing %u buffered payload(s)\n", (unsigned)bufferCount);
+  while (bufferCount > 0) {
+    size_t tail = (bufferHead + BUFFER_SLOTS - bufferCount) % BUFFER_SLOTS;
+    if (!mqtt.publish(MQTT_TOPIC, bufferSlots[tail])) {
+      Serial.println("[GATEWAY] flush interrupted, remainder stays queued");
+      return;
+    }
+    bufferCount--;
+  }
+  Serial.println("[GATEWAY] buffer empty");
 }
 
 // ===========================================================================
