@@ -931,11 +931,18 @@ the packet format but is not demonstrated, and cannot be with two radios.
 
 1. **A third node**, to actually exercise `ttl` and `hop_count` and turn the mesh-ready
    design into a demonstrated one.
-2. **Encrypted ESP-NOW** and **TLS MQTT on port 8883**, closing the two plaintext paths.
-3. **Credentials in NVS**, provisioned at first boot rather than compiled in.
-4. **Automatic channel recovery** — the gateway could publish its current channel, and nodes
-   could scan for the gateway rather than being hard-coded to one channel.
-5. **A higher-resolution sensor** (SHT31, BME280) to remove the quantisation artefacts.
+2. **TLS MQTT on port 8883**, closing the one remaining plaintext path now that the radio
+   link is encrypted.
+3. **Credentials in NVS**, provisioned at first boot rather than compiled in — which would
+   also remove the ESP-NOW keys from the firmware image.
+4. **Over-the-air firmware update.** Currently every change requires physical access to both
+   boards. This is the change with the greatest operational impact, since the channel-roam
+   incident in §9 required exactly that physical access to resolve.
+5. **Automatic channel recovery** — the node could scan for the gateway rather than being
+   pinned to a hard-coded channel, which would have prevented that incident entirely.
+6. **Flash-backed buffering**, so the store-and-forward queue survives power loss as well as
+   network loss.
+7. **A higher-resolution sensor** (SHT31, BME280) to remove the quantisation artefacts.
 
 ### 11.1 Reflection
 
@@ -1049,3 +1056,16 @@ during testing, several of them did precisely that.
 | `node1_online` | boolean | False once `node1_age_ms` exceeds 20000 |
 | `duplicate_count` | number | Packets rejected as duplicates since boot |
 | `espnow_received_count` | number | Packets passing validation since boot |
+| `buffered_now` | number | Payloads currently queued awaiting the broker |
+| `buffered_total` | number | Payloads queued since boot |
+| `dropped_total` | number | Payloads overwritten before they could be sent |
+| `rpc_handled` | number | Server-to-device commands accepted |
+| `publish_interval_ms` | number | Current telemetry cadence, settable by RPC |
+
+### Server-to-device RPC methods
+
+| Method | Params | Returns |
+|---|---|---|
+| `getStatus` | none | Liveness, counters, queue depth, interval, channel |
+| `setPublishInterval` | milliseconds (2000–300000) | `{"ok":true,...}` or a rejection with the valid range |
+| `resetCounters` | none | `{"ok":true,"reset":true}` |
