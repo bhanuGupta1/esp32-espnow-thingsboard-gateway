@@ -998,10 +998,16 @@ static void publishTelemetry() {
     return;
   }
 
+  // Drain anything queued before sending the current reading, so the cloud
+  // receives them in the order they were taken.
+  flushBuffer();
+
   if (mqtt.publish(MQTT_TOPIC, payload)) {
     Serial.printf("[GATEWAY] MQTT published %d bytes: %s\n", len, payload);
   } else {
-    Serial.printf("[GATEWAY] MQTT publish FAILED (state=%d): %s\n", mqtt.state(), payload);
+    bufferPayload(payload);
+    Serial.printf("[GATEWAY] MQTT publish FAILED (state=%d), buffered: %s\n",
+                  mqtt.state(), payload);
   }
 }
 
