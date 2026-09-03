@@ -125,3 +125,66 @@ def main():
             for row in rows:
                 cells = table.add_row().cells
                 for idx in range(min(len(row), len(header))):
+                    cells[idx].text = ""
+                    add_runs(cells[idx].paragraphs[0], row[idx])
+            for row in table.rows:
+                for cell in row.cells:
+                    for para in cell.paragraphs:
+                        para.paragraph_format.space_after = Pt(2)
+                        for run in para.runs:
+                            run.font.size = Pt(9.5)
+            doc.add_paragraph()
+            continue
+
+        if stripped.startswith(">"):
+            buf = []
+            while i < n and lines[i].strip().startswith(">"):
+                buf.append(lines[i].strip().lstrip(">").strip())
+                i += 1
+            para = doc.add_paragraph()
+            para.paragraph_format.left_indent = Inches(0.35)
+            add_runs(para, " ".join(buf))
+            for run in para.runs:
+                run.italic = True
+                run.font.color.rgb = RGBColor(0x80, 0x30, 0x00)
+            continue
+
+        bullet = re.match(r"^([-*])\s+(.*)", stripped)
+        number = re.match(r"^(\d+)\.\s+(.*)", stripped)
+        if bullet or number:
+            text = (bullet or number).group(2)
+            i += 1
+            while i < n and lines[i].startswith("  ") and lines[i].strip() and \
+                    not re.match(r"^\s*([-*]|\d+\.)\s", lines[i]):
+                text += " " + lines[i].strip()
+                i += 1
+            para = doc.add_paragraph(style="List Bullet" if bullet else "List Number")
+            add_runs(para, text)
+            continue
+
+        # Paragraph: join hard-wrapped lines until a blank or a new construct.
+        buf = [stripped]
+        i += 1
+        while i < n and lines[i].strip() and not re.match(
+            r"^(\||#{1,4}\s|```|>|!\[|\s*([-*]|\d+\.)\s|---$)", lines[i].strip()
+        ):
+            buf.append(lines[i].strip())
+            i += 1
+        text = " ".join(buf)
+        para = doc.add_paragraph()
+        if text.startswith("**Figure"):
+            para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            para.paragraph_format.space_after = Pt(14)
+            add_runs(para, text)
+            for run in para.runs:
+                run.font.size = Pt(9.5)
+        else:
+            add_runs(para, text)
+
+    doc.save(OUT)
+    print("wrote %s" % OUT)
+    print("paragraphs=%d tables=%d images=%d" % (
+        len(doc.paragraphs), len(doc.tables), len(doc.inline_shapes)))
+
+
+main()
