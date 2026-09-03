@@ -666,6 +666,55 @@ static void flushBuffer() {
 // MQTT
 // ===========================================================================
 
+// Server-to-device RPC.
+//
+// ThingsBoard sends {"method":"<name>","params":<value>} to
+// v1/devices/me/rpc/request/<id>, and a reply on the matching response topic
+// is echoed back to whatever triggered it. This makes the device controllable
+// from the dashboard rather than only observable, which is the difference
+// between telemetry and management.
+//
+// Runs on the PubSubClient callback, which PubSubClient invokes from
+// mqtt.loop() on the Arduino task - so ordinary code is safe here, unlike the
+// ESP-NOW receive callback.
+static void onMqttMessage(char *topic, byte *payload, unsigned int length) {
+  char body[192];
+  size_t n = length < sizeof(body) - 1 ? length : sizeof(body) - 1;
+  memcpy(body, payload, n);
+  body[n] = '\0';
+
+  // The request id is the last path segment; the reply must carry it back.
+  const char *idStr = strrchr(topic, '/');
+  idStr = idStr ? idStr + 1 : "0";
+
+  char respTopic[64];
+  snprintf(respTopic, sizeof(respTopic), "%s%s", RPC_RESPONSE_BASE, idStr);
+
+  Serial.printf("[GATEWAY] RPC request id=%s: %s\n", idStr, body);
+
+  char reply[160];
+
+  if (strstr(body, "\"getStatus\"") != nullptr) {
+    uint32_t ageMs = 0;
+    bool online = false;
+    node1Liveness(ageMs, online);
+    snprintf(reply, sizeof(reply),
+             "{\"node1_online\":%s,\"received\":%lu,\"duplicates\":%lu,"
+             "\"buffered\":%u,\"publish_interval_ms\":%lu,\"channel\":%u}",
+             online ? "true" : "false",
+             (unsigned long)espnowReceivedCount,
+             (unsigned long)duplicateCount,
+             (unsigned)bufferCount,
+             (unsigned long)publishIntervalMs,
+             espnowChannel);
+    rpcHandledCount++;
+
+  } else if (strstr(body, "\"setPublishInterval\"") != nullptr) {
+    // params is a bare number here, e.g. {"method":"setPublishInterval",
+    // "params":5000}. Advance past the key and its colon to the first digit or
+    // sign, then parse. A full JSON parser would be overkill for three fixed
+    // commands, but the range check below is what actually makes this safe -
+
 static void buildMqttClientId() {
   uint8_t mac[6] = {0};
   esp_wifi_get_mac(WIFI_IF_STA, mac);
