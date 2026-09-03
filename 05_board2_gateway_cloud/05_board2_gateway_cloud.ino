@@ -714,6 +714,55 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int length) {
     // "params":5000}. Advance past the key and its colon to the first digit or
     // sign, then parse. A full JSON parser would be overkill for three fixed
     // commands, but the range check below is what actually makes this safe -
+    // it is applied to whatever was parsed, including 0 when nothing was.
+    long requested = 0;
+    const char *p = strstr(body, "\"params\"");
+    if (p != nullptr) {
+      const char *q = p + strlen("\"params\"");
+      while (*q != '\0' && *q != '-' && (*q < '0' || *q > '9')) {
+        q++;
+      }
+      requested = strtol(q, nullptr, 10);
+    }
+
+    if (requested >= (long)PUBLISH_INTERVAL_MIN_MS &&
+        requested <= (long)PUBLISH_INTERVAL_MAX_MS) {
+      publishIntervalMs = (uint32_t)requested;
+      snprintf(reply, sizeof(reply),
+               "{\"ok\":true,\"publish_interval_ms\":%lu}",
+               (unsigned long)publishIntervalMs);
+      Serial.printf("[GATEWAY] publish interval now %lu ms\n",
+                    (unsigned long)publishIntervalMs);
+      rpcHandledCount++;
+    } else {
+      // Reject out-of-range rather than clamping: silently accepting a value
+      // the caller did not ask for is worse than telling them it was refused.
+      snprintf(reply, sizeof(reply),
+               "{\"ok\":false,\"error\":\"out of range\",\"min\":%lu,\"max\":%lu}",
+               (unsigned long)PUBLISH_INTERVAL_MIN_MS,
+               (unsigned long)PUBLISH_INTERVAL_MAX_MS);
+      Serial.printf("[GATEWAY] RPC rejected: %ld ms out of range\n", requested);
+      rpcRejectedCount++;
+    }
+
+  } else if (strstr(body, "\"resetCounters\"") != nullptr) {
+    espnowReceivedCount = 0;
+    duplicateCount      = 0;
+    rxInvalidCount      = 0;
+    rxUnknownSenderCount = 0;
+    droppedTotal        = 0;
+    snprintf(reply, sizeof(reply), "{\"ok\":true,\"reset\":true}");
+    Serial.println("[GATEWAY] counters reset by RPC");
+    rpcHandledCount++;
+
+  } else {
+    snprintf(reply, sizeof(reply),
+             "{\"ok\":false,\"error\":\"unknown method\"}");
+    rpcRejectedCount++;
+  }
+
+  mqtt.publish(respTopic, reply);
+}
 
 static void buildMqttClientId() {
   uint8_t mac[6] = {0};
@@ -734,6 +783,8 @@ static void setupMqtt() {
   if (!mqtt.setBufferSize(512)) {
     Serial.println("[GATEWAY] WARNING setBufferSize(512) failed, telemetry may be dropped");
   }
+
+  mqtt.setCallback(onMqttMessage);
 
   Serial.printf("[GATEWAY] MQTT target %s:%u topic %s client_id %s\n",
                 MQTT_HOST, MQTT_PORT, MQTT_TOPIC, mqttClientId);
@@ -757,6 +808,15 @@ static void ensureMqtt() {
   // password. There is no separate device identity beyond the token.
   if (mqtt.connect(mqttClientId, THINGSBOARD_ACCESS_TOKEN, "")) {
     Serial.println("[GATEWAY] MQTT connected");
+    // Subscribe on every connect, not once at startup: the broker discards
+    // subscriptions when the session ends, so a reconnect without this leaves
+    // the device publishing normally while silently ignoring every command.
+    if (mqtt.subscribe(RPC_REQUEST_TOPIC)) {
+      Serial.printf("[GATEWAY] subscribed to %s\n", RPC_REQUEST_TOPIC);
+    } else {
+      Serial.println("[GATEWAY] WARNING RPC subscribe failed - commands will be ignored");
+    }
+    flushBuffer();
     return;
   }
 
@@ -881,15 +941,27 @@ static int buildPayload(char *buf, size_t bufLen) {
                      online ? "true" : "false");
 
   ok = ok && appendf(buf, bufLen, n,
-                     "\"duplicate_count\":%lu,\"espnow_received_count\":%lu}",
+                     "\"duplicate_count\":%lu,\"espnow_received_count\":%lu,",
                      (unsigned long)duplicateCount,
                      (unsigned long)espnowReceivedCount);
+
+  // Operational metrics travel through the same pipeline as the data they
+  // describe, so the dashboard can distinguish "the sensor reads 21 C" from
+  // "nothing has arrived for 40 seconds and four frames were rejected".
+  ok = ok && appendf(buf, bufLen, n,
+                     "\"buffered_now\":%u,\"buffered_total\":%lu,\"dropped_total\":%lu,"
+                     "\"rpc_handled\":%lu,\"publish_interval_ms\":%lu}",
+                     (unsigned)bufferCount,
+                     (unsigned long)bufferedTotal,
+                     (unsigned long)droppedTotal,
+                     (unsigned long)rpcHandledCount,
+                     (unsigned long)publishIntervalMs);
 
   return ok ? n : -1;
 }
 
 static void publishTelemetry() {
-  if (millis() - lastPublishMs < PUBLISH_INTERVAL_MS) {
+  if (millis() - lastPublishMs < publishIntervalMs) {
     return;
   }
   lastPublishMs = millis();
@@ -906,17 +978,23 @@ static void publishTelemetry() {
   node1Liveness(ageMs, online);
 
   Serial.printf("[GATEWAY] local_ok=%s  node1_online=%s  node1_age=%lu ms  "
-                "received=%lu  duplicates=%lu  invalid=%lu  wrong_sender=%lu\n",
+                "received=%lu  duplicates=%lu  invalid=%lu  wrong_sender=%lu  buffered=%u\n",
                 localOk ? "yes" : "no",
                 online ? "yes" : "no",
                 (unsigned long)ageMs,
                 (unsigned long)espnowReceivedCount,
                 (unsigned long)duplicateCount,
                 (unsigned long)rxInvalidCount.load(),
-                (unsigned long)rxUnknownSenderCount.load());
+                (unsigned long)rxUnknownSenderCount.load(),
+                (unsigned)bufferCount);
 
+  // Queue rather than discard when the broker is unreachable. This is the
+  // difference between an outage costing nothing and an outage costing every
+  // reading taken during it.
   if (!mqtt.connected()) {
-    Serial.printf("[GATEWAY] MQTT offline, payload not sent: %s\n", payload);
+    bufferPayload(payload);
+    Serial.printf("[GATEWAY] MQTT offline, payload buffered (%u queued): %s\n",
+                  (unsigned)bufferCount, payload);
     return;
   }
 
