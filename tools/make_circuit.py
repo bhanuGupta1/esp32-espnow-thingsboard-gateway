@@ -60,3 +60,65 @@ def esp32(x, y, label, data_pin, sublabel):
     ax.text(x + w / 2, y - 0.16, sublabel, ha="center", fontsize=7.5,
             color=MUTED, zorder=3)
 
+    ax.add_patch(FancyBboxPatch((x + 0.55, y + 1.60), 1.4, 1.1,
+                                boxstyle="round,pad=0.02,rounding_size=0.04",
+                                linewidth=0.8, edgecolor="#8a8a8a",
+                                facecolor="#c9c9c9", zorder=3))
+    ax.text(x + 1.25, y + 2.10, "ESP32", ha="center", fontsize=7.5,
+            color="#3a3a3a", zorder=4)
+
+    pins = [("3V3", y + 1.25), ("GND", y + 0.92), (data_pin, y + 0.59)]
+    coords = {}
+    for name, py in pins:
+        ax.add_patch(FancyBboxPatch((x + w - 0.13, py - 0.10), 0.26, 0.20,
+                                    boxstyle="round,pad=0.005,rounding_size=0.02",
+                                    linewidth=0.7, edgecolor="#7a7a7a",
+                                    facecolor="#d8c07a", zorder=4))
+        ax.text(x + w - 0.26, py, name, ha="right", va="center",
+                fontsize=8.5, fontweight="bold", color="white", zorder=4)
+        coords[name] = (x + w + 0.13, py)
+    return coords
+
+
+def dht11(x, y, coords, data_label):
+    """Three-pin DHT11 breakout, wired back to the DevKit."""
+    w, h = 1.5, 2.2
+    ax.add_patch(FancyBboxPatch((x, y), w, h,
+                                boxstyle="round,pad=0.03,rounding_size=0.06",
+                                linewidth=1.3, edgecolor="#1d4d66",
+                                facecolor=SENSOR, zorder=2))
+    ax.text(x + w / 2, y + h - 0.28, "DHT11", ha="center", fontsize=10,
+            fontweight="bold", color="white", zorder=3)
+    ax.text(x + w / 2, y + h - 0.54, "3-pin module", ha="center", fontsize=7.5,
+            color="#dbeaf2", zorder=3)
+
+    for k in range(4):
+        ax.plot([x + 0.38, x + w - 0.38], [y + 1.20 - k * 0.11] * 2,
+                color="#2a5f7d", linewidth=2.4, zorder=3)
+
+    pads = [("+", y + 0.72, W_GREEN, "3V3"),
+            ("OUT", y + 0.46, W_YELLOW, data_label),
+            ("-", y + 0.20, W_ORANGE, "GND")]
+    for name, py, colour, target in pads:
+        ax.add_patch(FancyBboxPatch((x - 0.13, py - 0.09), 0.26, 0.18,
+                                    boxstyle="round,pad=0.005,rounding_size=0.02",
+                                    linewidth=0.7, edgecolor="#7a7a7a",
+                                    facecolor="#d8c07a", zorder=4))
+        ax.text(x + 0.22, py, name, ha="left", va="center", fontsize=8,
+                fontweight="bold", color="white", zorder=4)
+        sx, sy = coords[target]
+        ax.add_patch(FancyArrowPatch((sx, sy), (x - 0.13, py),
+                                     arrowstyle="-", linewidth=2.8,
+                                     color=colour, zorder=3,
+                                     connectionstyle="arc3,rad=-0.20"))
+
+
+ax.text(0.3, 7.32, "BOARD 1  -  Remote sensor node", fontsize=11,
+        fontweight="bold", color=ACCENT)
+c1 = esp32(0.5, 3.2, "node_id = 1", "D4",
+           "MAC 44:1D:64:F5:FA:24  |  never joins Wi-Fi")
+dht11(4.3, 3.9, c1, "D4")
+
+ax.text(7.6, 7.32, "BOARD 2  -  Gateway + local sensor", fontsize=11,
+        fontweight="bold", color=ACCENT)
+c2 = esp32(7.8, 3.2, "root_id = 0", "D5",
