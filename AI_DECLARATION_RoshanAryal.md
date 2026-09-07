@@ -50,3 +50,55 @@ encryption.
 
 **Demonstration video.** The video was assembled with AI assistance from footage filmed by the
 authors, and the on-screen subtitles were written by AI. The screen recordings of the
+ThingsBoard dashboard were captured by an AI agent driving the browser; the telemetry shown in
+them is genuine output from the authors' own hardware. **The spoken narration is a human
+recording, not synthesised.**
+
+**Debugging assistance.** Including diagnosis of the ESP-IDF 5.5 callback signature change,
+the institutional Wi-Fi authentication realm, and the channel roam described in the portfolio.
+
+### Where AI was not used
+
+**All physical work.** Hardware assembly, wiring, and every act of connecting, powering and
+observing the boards.
+
+**All empirical evidence.** Every figure, log and measurement in the evidence directory was
+captured from the physical system in operation. No result was estimated, extrapolated or
+fabricated. Where a claim could not be substantiated from a capture, it was removed rather
+than asserted — the portfolio records one such correction.
+
+**Project decisions.** The choice of institutional Wi-Fi over a phone hotspot despite its known
+risks; the decision to submit the design for independent adversarial review; the division of
+work with my project partner; and the repository visibility settings.
+
+**Prior experience.** The account of previous work in the Embedded Systems module, and the
+sections of the case study concerning industry parallels and personal background.
+
+### Verification
+
+Every technical claim in both documents was checked against captured evidence or against the
+source code. Where an earlier draft asserted something the evidence did not support — a
+duplicate-rejection ratio, and a claim that a compile-time assertion guaranteed more than it
+does — the claim was corrected rather than left standing.
+
+Reference checking in the Part 1 case study is not covered here; that document was Bhanu's
+individual submission.
+
+---
+
+**Signature:** ______________________    **Date:** ______________
+
+---
+
+## Notes for you, not for submission — delete this section
+
+Two things worth being ready for, since the demonstration includes five minutes of questions.
+
+**You should be able to explain any part of this work.** The marking scheme rewards "confident,
+well-informed responses in Q&A", and a portfolio you cannot defend under questioning is a
+liability regardless of how it was produced. `DEMO_PLAN.md` contains prepared answers for the
+questions the design invites. Read them until they are yours rather than recited.
+
+**Keep your drafts.** The Part 2 brief says: *"If you are willing to get the assistance of AI,
+please submit your original document as well."* Check what your course means by "original
+document" — it may want to see your own working alongside the final version.
