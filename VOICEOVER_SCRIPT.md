@@ -46,3 +46,51 @@ deliberate, a rushed sentence does not.
 > The node keys come from a board with no network connection of its own.
 
 ---
+
+## 0:57 – 1:01 · Recap card *(13 words, ~4 s)*
+
+> The same round trip once more, this time with the counters in view.
+
+---
+
+## 1:01 – 1:16 · RPC round trip *(36 words, ~15 s)*
+
+> Publish interval is two thousand milliseconds, not the ten thousand compiled into the
+> firmware, and the handled count has incremented. Out-of-range values are refused rather than
+> clamped, so a bad command cannot quietly take effect.
+
+---
+
+## 1:16 – 1:21 · Closing card *(30 words, ~5 s — read briskly)*
+
+> Two boards, no wire, one cloud stream: edge aggregation, deduplication, encrypted ESP-NOW,
+> and control in both directions.
+
+---
+
+## Recording notes
+
+- **Phone voice recorder is fine.** Hold it about 20 cm away and slightly off to the side of
+  your mouth, so plosives do not thump the microphone.
+- **Room matters more than the microphone.** A room with soft furnishings beats a hard-walled
+  lab. Close the window and turn off any fan.
+- **No background music.** It competes with speech, earns no marks, and a licensed track on a
+  submitted artefact is a copyright problem you do not need.
+- **Retakes are free.** If a sentence goes wrong, pause for two seconds and say it again — the
+  bad take is easy to cut out.
+- Save as `.m4a`, `.mp3` or `.wav` anywhere convenient and tell me the path. I will mux it onto
+  the video and adjust the segment lengths if your delivery runs long or short.
+
+## What still needs filming
+
+This video covers the boards at rest and the whole cloud tier. Three shots from
+`SUBMISSION_CHECKLIST.md` §3 are still missing, and they are the ones that prove the system
+responds to the physical world:
+
+| Shot | Why it matters |
+|---|---|
+| Warming the sensor by hand | Shows the whole chain — sensor, radio, gateway, MQTT, cloud — reacting in about fifteen seconds |
+| Unplugging Board 1 | `node1_online` flips false after the 20 s threshold; proves the stale detection in §8.5 |
+| Plugging it back in | New `boot_id`, sequence restarts, accepted with no duplicate flood — §8.6 |
+
+Send me those clips and I will cut them into the same timeline.
