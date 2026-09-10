@@ -264,3 +264,91 @@ serial, ThingsBoard. The argument only lands if all three are on screen.
 IF THE LINK IS DEAD: it is the channel. Read it off Board 2's boot banner, put
 it in sketch 04, re-upload to Board 1. Two minutes. Do not guess.""",
 
+14: """~30 s.
+
+SAY: "The brief specified a BMP280. The hardware available was a DHT11. That
+changes what we measure - humidity instead of pressure - but not the
+architecture we are demonstrating. It is documented in the report rather than
+glossed over."
+
+Owning a substitution is stronger than hoping nobody checks.""",
+
+15: """~45 s. Name your own limits. It reads as maturity, not weakness.
+
+SAY: "One hop only - two radios cannot demonstrate forwarding. The cloud
+connection is not encrypted, so the access token crosses in clear text.
+Credentials are compiled into the firmware and recoverable over USB. And the
+channel is set by hand, so a Wi-Fi roam breaks the link silently."
+
+DO NOT list ESP-NOW encryption as a limitation. It is implemented - a primary
+master key plus a per-peer key, and the receiver authenticates the sender. That
+is a feature you built, not a gap.""",
+
+16: """~30 s.
+
+SAY: "We tested the assumptions rather than trusting them. Port 1883 is open
+outbound on eduroam - we verified that rather than assuming it. The realm for
+authentication turned out to be the university domain, not the student mail
+domain, and enterprise Wi-Fi gives you no error that distinguishes a wrong
+username from a wrong password or being out of range. We found it by changing
+one thing at a time."
+
+That story answers "what was the hardest part" before it is asked.""",
+
+17: """~30 s.
+
+SAY: "Next steps, in order of value: a third board so the forwarding fields are
+actually exercised. TLS on the cloud leg, which is the most serious remaining
+exposure. Credentials provisioned at first boot rather than compiled in. And the
+node scanning for the gateway instead of being told the channel by hand - that
+would have prevented three outages during development."
+
+Each item maps to a limitation on the previous slide. That symmetry is
+deliberate - show it.""",
+
+18: """Questions - 5 minutes.
+
+"HOW DOES IT WORK?" - One board measures and radios it across. The other adds
+its own reading and sends both to the cloud.
+
+"WHY NOT WI-FI ON BOTH?" - Both would need credentials, setup and battery to
+join. One gateway carrying several nodes scales better.
+
+"IS IT SECURE?" - The radio link is: encrypted, keys on both ends, and the
+receiver rejects anything that does not decrypt. The cloud link is not. That is
+the honest gap.
+
+"IS IT A MESH?" - Mesh-ready. Two radios can only do one hop. The format carries
+a hop counter; we simply never forward.
+
+"WHY QoS 0?" - Telemetry every ten seconds. A lost sample is superseded ten
+seconds later. QoS 1 costs round trips and a queue for data with a very short
+shelf life.
+
+"ISN'T THE ACKNOWLEDGEMENT PROOF ENOUGH?" - No. It comes from the radio, not the
+application. It proves the bytes arrived, not that they were accepted. That is
+why we captured both boards against one clock.
+
+"WHAT WAS THE HARDEST PART?" - Not the code, the campus network. Enterprise
+Wi-Fi gives no useful error, so a wrong username looks identical to a wrong
+password or being out of range.
+
+"WHY DHT11?" - It is what was available. It changes what we measure, not the
+architecture.
+
+IF YOU DO NOT KNOW: "I don't know off the top of my head - it is in the report
+and I can check." That costs almost nothing. Guessing and being wrong costs a
+great deal.""",
+}
+
+prs = Presentation("PRESENTATION.pptx")
+written = 0
+for i, slide in enumerate(prs.slides, start=1):
+    text = NOTES.get(i)
+    if not text:
+        continue
+    slide.notes_slide.notes_text_frame.text = text.strip()
+    written += 1
+
+prs.save("PRESENTATION.pptx")
+print("notes written to %d of %d slides" % (written, len(prs.slides)))
