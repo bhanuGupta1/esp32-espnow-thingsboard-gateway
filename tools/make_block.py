@@ -80,3 +80,84 @@ box(0.85, 1.55, 3.3, 2.45, NODE_C, "BOARD 1  -  node", [
     "builds a 26-byte packet",
     "seq + boot_id per packet",
 ])
+
+# --- Edge tier ------------------------------------------------------------
+box(5.45, 4.55, 3.3, 1.45, SENSOR_C, "DHT11", ["the gateway's own sensor",
+                                               "read from GPIO5"])
+box(5.45, 1.55, 3.3, 2.45, GW_C, "BOARD 2  -  gateway", [
+    "ESP32, joins eduroam (PEAP)",
+    "validates and deduplicates",
+    "merges both sensor sources",
+    "12-slot store-and-forward ring",
+    "handles RPC from the cloud",
+])
+
+# --- Cloud tier -----------------------------------------------------------
+box(10.05, 4.35, 3.1, 1.85, CLOUD_C, "ThingsBoard", [
+    "device registry",
+    "time-series storage",
+    "rule engine, alarms",
+])
+box(10.05, 1.55, 3.1, 2.25, CLOUD_C, "Dashboards", [
+    "16 telemetry keys",
+    "both temperature traces",
+    "3 RPC command buttons",
+])
+
+# --- Sensor wires (one-way, inside a board) -------------------------------
+for x in (2.5, 7.1):
+    ax.add_patch(FancyArrowPatch((x, 4.55), (x, 4.02),
+                                 arrowstyle="-|>", mutation_scale=13,
+                                 linewidth=1.5, color=MUTED, zorder=5))
+ax.text(2.5, 4.27, " 1-wire", fontsize=7.5, color=MUTED, ha="left", zorder=6)
+ax.text(7.1, 4.27, " 1-wire", fontsize=7.5, color=MUTED, ha="left", zorder=6)
+
+# --- ESP-NOW hop ----------------------------------------------------------
+ax.add_patch(FancyArrowPatch((4.15, 2.95), (5.45, 2.95),
+                             arrowstyle="-|>", mutation_scale=16,
+                             linewidth=2.2, color=RADIO, zorder=6,
+                             linestyle=(0, (4, 2.5))))
+ax.text(4.80, 3.36, "ESP-NOW", ha="center", fontsize=9.5, fontweight="bold",
+        color=RADIO, zorder=6)
+ax.text(4.80, 3.10, "encrypted", ha="center", fontsize=7.5, color=RADIO,
+        zorder=6)
+ax.text(4.80, 2.62, "26 B / 5 s", ha="center", fontsize=7.5, color=MUTED,
+        zorder=6)
+ax.text(4.80, 2.38, "acked, ~1 ms", ha="center", fontsize=7.5, color=MUTED,
+        zorder=6)
+
+# --- MQTT, both directions ------------------------------------------------
+ax.add_patch(FancyArrowPatch((8.75, 3.25), (10.05, 3.25),
+                             arrowstyle="-|>", mutation_scale=16,
+                             linewidth=2.0, color=ACCENT, zorder=6))
+ax.text(9.40, 3.50, "telemetry", ha="center", fontsize=8.5, color=ACCENT,
+        zorder=6)
+ax.text(9.40, 3.02, "JSON / 10 s", ha="center", fontsize=7.5, color=MUTED,
+        zorder=6)
+
+ax.add_patch(FancyArrowPatch((10.05, 2.35), (8.75, 2.35),
+                             arrowstyle="-|>", mutation_scale=16,
+                             linewidth=2.0, color="#8a4fbf", zorder=6))
+ax.text(9.40, 2.58, "RPC commands", ha="center", fontsize=8.5,
+        color="#8a4fbf", zorder=6)
+ax.text(9.40, 2.10, "MQTT  port 1883", ha="center", fontsize=7.5, color=MUTED,
+        zorder=6)
+
+# --- Footnotes ------------------------------------------------------------
+ax.add_patch(FancyBboxPatch((0.5, 0.18), 13.2, 0.62,
+                            boxstyle="round,pad=0.02,rounding_size=0.05",
+                            linewidth=1.0, edgecolor=EDGE,
+                            facecolor="#fbfbfb", zorder=2))
+ax.text(0.78, 0.60, "Both ESP32s share one 2.4 GHz channel, which the access "
+                    "point chooses for Board 2 and Board 1 must be told. "
+                    "Board 1 holds no Wi-Fi credentials at all.",
+        fontsize=8.3, color=MUTED, zorder=3)
+ax.text(0.78, 0.34, "The ttl and hop_count fields exist in the packet for "
+                    "forwarding, but with two radios nothing is ever "
+                    "forwarded: this is one hop, mesh-ready rather than a mesh.",
+        fontsize=8.3, color=MUTED, zorder=3)
+
+path = os.path.join(OUT, "fig_block_diagram.png")
+fig.savefig(path, bbox_inches="tight", facecolor="white")
+plt.close(fig)
+print("wrote %s" % path)
