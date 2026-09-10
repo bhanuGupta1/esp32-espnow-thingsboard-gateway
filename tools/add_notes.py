@@ -175,3 +175,92 @@ WHAT THE ATTACK ACTUALLY DID: not a wrong temperature on a dashboard. A forged
 packet carrying a very high sequence number advances the duplicate-detection
 baseline, and after that every genuine packet from the real sensor is rejected
 as a duplicate until the board reboots. One forged frame silences the real
+sensor. It is a denial of service delivered through the integrity mechanism
+itself.
+
+BACKUP: a primary master key protects the per-peer key during setup; the
+per-peer key encrypts the payload. The receiver also needs a peer entry, or the
+driver discards the frame before any application code runs - a silent failure
+with no error at all.""",
+
+10: """~30 s.
+
+SAY: "634 messages received and validated. 82 repeats caught and rejected. Zero
+corrupted - both boards agree on the format. Fourteen out of fourteen acceptance
+criteria evidenced."
+
+ON THE OFFLINE BEHAVIOUR: "When the node goes quiet we keep publishing its last
+known temperature, so the chart stays continuous - but a separate flag says the
+data is stale. We do not put 'unknown' in the data field. We put it in a status
+field."
+
+That is a design decision worth defending if asked: nobody is misled, and the
+chart stays readable.""",
+
+11: """~40 s.
+
+SAY: "Two physically separate sensors appear in the cloud as one device and one
+data stream, because the merge happens on Board 2 before anything leaves the
+building. Blue is the gateway's own sensor. Green is the remote node, arriving
+by radio."
+
+WHY MERGE AT THE EDGE: less traffic, less power, and the cloud does not have to
+correlate two separate streams. Two 26-byte frames every five seconds become one
+publish every ten. And the remote node needs no cloud credentials at all.
+
+IF THE TRACE LOOKS STEPPED: that is the DHT11's one-degree resolution, not a
+frozen sensor. Say it before they wonder.""",
+
+12: """~40 s.
+
+SAY: "Telemetry alone makes a device observable. It does not make it
+manageable. These three buttons send commands from the cloud down to the
+device - change how often it reports, reset its counters, ask for its status."
+
+THE KEY POINT: "And the device reports the change back in its own telemetry. So
+we are not just seeing that the command was sent - we are seeing that it
+arrived and took effect. The round trip is confirmed at both ends."
+
+ON VALIDATION: out-of-range values are refused rather than quietly adjusted.
+Silently applying something different from what was asked would leave the
+operator believing something untrue about the device.""",
+
+13: """3 MINUTES. Most of the marks are here. Stop presenting, start operating,
+and keep talking while you do it.
+
+BEFORE YOU BEGIN: three windows visible at once - Board 1 serial, Board 2
+serial, ThingsBoard. The argument only lands if all three are on screen.
+
+1. BOTH TERMINALS
+   "Left is Board 1 sending. Right is Board 2 receiving. Same sequence number,
+   one millisecond apart."
+   If pressed on why that matters: the acknowledgement is from the receiving
+   radio, not the application. It proves the bytes arrived, not that they were
+   accepted. The arrival line on the other board proves acceptance. Together
+   they prove both - which one port alone cannot.
+
+2. THUMB ON THE SENSOR
+   "Watch the temperature climb."
+   WAIT. Let them see it move. This proves the entire chain - sensor, radio,
+   gateway, internet, dashboard - in about fifteen seconds. It is the single
+   most convincing thing you can do.
+
+3. PRESS "FAST PUBLISH (2 s)"
+   "That button sends an instruction from the cloud down to the device. It
+   changes how often it reports - from ten seconds to two."
+   Then show the value returning: "And there is the device confirming it. Not
+   just that we sent it - that it arrived and took effect."
+
+4. UNPLUG BOARD 1 - keep talking, do not stand in silence
+   "The gateway keeps publishing its own reading. Give it twenty seconds and it
+   will mark the other board offline - but it keeps showing the last known
+   temperature so the chart does not gap. The status flag carries the truth
+   about freshness."
+
+5. PLUG IT BACK IN
+   "New random ID, numbering restarts, accepted cleanly. No flood of rejected
+   duplicates."
+
+IF THE LINK IS DEAD: it is the channel. Read it off Board 2's boot banner, put
+it in sketch 04, re-upload to Board 1. Two minutes. Do not guess.""",
+
